@@ -1156,3 +1156,15 @@ a.mini-btn {
   width: 100%;
   color: var(--accent);
 }
+
+.lyrics-info {
+  margin-left: auto;
+  margin-right: 6px;
+  font-size: 9px;
+  opacity: 0.8;
+}
+
+.key-hint {
+  opacity: 0.55;
+  font-size: 9px;
+}

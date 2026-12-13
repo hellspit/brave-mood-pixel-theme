@@ -4,6 +4,7 @@ import { CafeSimulation } from './cafeLayouts.js';
 import { renderDisneyInterior, renderStadiumInterior } from './interiors.js';
 import { renderRoomScene, renderCityScene, renderFairExtra } from './roomsAndCities.js';
 
+export const LYRIC_STYLES = ['neon', 'chalk', 'scoreboard', 'banner', 'reflection', 'screen'];
 export const TRANSITION_STYLES = ['crossfade', 'dissolve', 'mosaic', 'iris', 'fade'];
 
 // Scenes drawn as interiors: clicks make sparkles/confetti instead of sky/water effects
@@ -1845,6 +1846,7 @@ export class PixelEngine {
     this.withOffset(near, () => this.drawFx());
     this.drawInteractions();
     this.drawMusicTrail();
+    this.drawLyrics();
     this.drawCursorLight();
   }
 
@@ -2141,6 +2143,441 @@ export class PixelEngine {
       this.px(nx - 1, ny + 2, 2, 1, c); // note head
       this.px(nx + 1, ny, 1, 1, c); // flag
     }
+  }
+
+  // ---------- Pixel text (lyrics, timer) ----------
+  // Text is drawn small, snapped to hard pixels and outlined, so it reads on any scene
+  textSprite(text, color, outline, fontPx) {
+    if (!this.textCache) this.textCache = new Map();
+    const key = `${fontPx}|${color}|${outline}|${text}`;
+    const hit = this.textCache.get(key);
+    if (hit) return hit;
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    const font = `bold ${fontPx}px 'Cascadia Mono', 'Consolas', 'Nirmala UI', 'Courier New', monospace`;
+    ctx.font = font;
+    const w = Math.ceil(ctx.measureText(text).width) + 4;
+    const h = Math.ceil(fontPx * 1.45) + 4;
+    c.width = w;
+    c.height = h;
+    ctx.font = font;
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, 2, 2);
+    const src = ctx.getImageData(0, 0, w, h).data;
+    const on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && src[(y * w + x) * 4 + 3] > 120;
+    const out = ctx.createImageData(w, h);
+    const fg = hexToRgb(color);
+    const ol = hexToRgb(outline);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let col = null;
+        if (on(x, y)) col = fg;
+        else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1) || on(x - 1, y - 1)) col = ol;
+        if (col) {
+          const o = (y * w + x) * 4;
+          out.data[o] = col[0];
+          out.data[o + 1] = col[1];
+          out.data[o + 2] = col[2];
+          out.data[o + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(out, 0, 0);
+    if (this.textCache.size > 80) this.textCache.delete(this.textCache.keys().next().value);
+    this.textCache.set(key, c);
+    return c;
+  }
+
+  // Split a lyric into rows that fit the scene width
+  wrapLyric(text, fontPx, maxW) {
+    const charW = fontPx * 0.62;
+    const fits = (t) => t.length * charW <= maxW;
+    if (fits(text)) return [text];
+    const words = text.split(' ');
+    let best = [text];
+    let bestDiff = Infinity;
+    for (let i = 1; i < words.length; i++) {
+      const a = words.slice(0, i).join(' ');
+      const b = words.slice(i).join(' ');
+      const diff = Math.abs(a.length - b.length);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = [a, b];
+      }
+    }
+    return best;
+  }
+
+  // ---------- Karaoke lyrics ----------
+  setLyrics(fn) {
+    this.lyricsInfo = fn;
+  }
+
+  // 'auto' fits the scene, 'random' picks a new surface for each scene, or one fixed surface
+  setLyricMode(mode) {
+    this.lyricMode = mode || 'auto';
+  }
+
+  // Which surface in this place carries the lyrics
+  lyricStyle() {
+    const mode = this.lyricMode || 'auto';
+    if (LYRIC_STYLES.includes(mode)) return mode;
+    if (mode === 'random') {
+      const key = this.theme.id ?? this.theme.name;
+      if (this.randomStyleKey !== key) {
+        const choices = LYRIC_STYLES.filter((s) => s !== this.randomStyle);
+        this.randomStyle = choices[Math.floor(Math.random() * choices.length)];
+        this.randomStyleKey = key;
+      }
+      return this.randomStyle;
+    }
+    return this.sceneLyricStyle();
+  }
+
+  sceneLyricStyle() {
+    const th = this.theme;
+    const sc = th.scene;
+    const cat = th.category;
+    if (sc === 'stadiumInterior' || cat === 'stadiums') return 'scoreboard';
+    if (sc === 'cafeInterior' || cat === 'cafes' || ['diner', 'ramen', 'library', 'greenhouse'].includes(sc)) return 'chalk';
+    if (sc === 'roomScene' || cat === 'rooms' || ['treehouse', 'aquarium', 'space'].includes(sc)) return 'screen';
+    if (cat === 'cities' || ['city', 'cityScene', 'cybergrid', 'subway', 'station', 'arcade', 'cinema'].includes(sc)) return 'neon';
+    if (cat === 'fairs' || ['fairground', 'fairExtra', 'boardwalk', 'disneyInterior'].includes(sc)) return 'banner';
+    if (th.water) return 'reflection';
+    return 'banner';
+  }
+
+  // Size of wrapped lyric rows
+  measureRows(rows, px) {
+    let w = 0;
+    rows.forEach((r) => {
+      w = Math.max(w, this.textSprite(r, '#ffffff', '#000000', px).width);
+    });
+    return { w, h: rows.length * (px + 3) - 3 + 4, lineH: px + 3 };
+  }
+
+  // Draw rows with the sung part in `lit` and the rest in `dim` (null = not drawn yet).
+  // wave(x) -> dy bends columns (banner); rowShift(y) -> dx wobbles rows (water).
+  drawLyricRows(rows, px, cx, top, colors, fill, opts = {}) {
+    const ctx = this.bctx;
+    const lineH = px + 3;
+    const total = rows.reduce((n, r) => n + r.length, 0) || 1;
+    let left = fill * total;
+    let head = null;
+    rows.forEach((r, i) => {
+      const lit = this.textSprite(r, colors.lit, colors.outline, px);
+      const dim = colors.dim ? this.textSprite(r, colors.dim, colors.outline, px) : null;
+      const x = Math.round(cx - lit.width / 2);
+      const y = top + i * lineH;
+      const part = Math.min(1, Math.max(0, left / (r.length || 1)));
+      left -= r.length;
+      const fw = part >= 1 ? lit.width : Math.round(2 + (lit.width - 4) * part);
+      if (part > 0 && part < 1) head = { x: x + fw, y: y + Math.round(px / 2) };
+      if (opts.wave) {
+        for (let sx = 0; sx < lit.width; sx++) {
+          const src = sx < fw && part > 0 ? lit : dim;
+          if (src) ctx.drawImage(src, sx, 0, 1, lit.height, x + sx, y + opts.wave(x + sx), 1, lit.height);
+        }
+      } else if (opts.rowShift) {
+        for (let sy = 0; sy < lit.height; sy++) {
+          const dx = opts.rowShift(y + sy);
+          if (dim) ctx.drawImage(dim, 0, sy, lit.width, 1, x + dx, y + sy, lit.width, 1);
+          if (part > 0) ctx.drawImage(lit, 0, sy, fw, 1, x + dx, y + sy, fw, 1);
+        }
+      } else {
+        if (dim) ctx.drawImage(dim, x, y);
+        if (part > 0) ctx.drawImage(lit, 0, 0, fw, lit.height, x, y, fw, lit.height);
+      }
+    });
+    return head;
+  }
+
+  patternFor(kind) {
+    if (!this.patterns) this.patterns = {};
+    if (this.patterns[kind]) return this.patterns[kind];
+    const c = document.createElement('canvas');
+    c.width = 2;
+    c.height = 2;
+    const g = c.getContext('2d');
+    g.fillStyle = 'rgba(0,0,0,0.38)';
+    if (kind === 'led') {
+      g.fillRect(1, 0, 1, 1);
+      g.fillRect(0, 1, 2, 1);
+    } else {
+      g.fillRect(0, 1, 2, 1); // scanlines
+    }
+    this.patterns[kind] = this.bctx.createPattern(c, 'repeat');
+    return this.patterns[kind];
+  }
+
+  drawLyrics() {
+    const info = this.lyricsInfo && this.lyricsInfo();
+    if (!info || !info.lines || !info.lines.length) {
+      this.lyricState = null;
+      return;
+    }
+    const { lines, ms } = info;
+    let idx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].t <= ms) idx = i;
+      else break;
+    }
+    const st = this.lyricState || (this.lyricState = { idx: -2, changedAt: -9, shownAt: this.realTime });
+    if (st.idx !== idx) {
+      st.idx = idx;
+      st.changedAt = this.realTime;
+    }
+    const cur = idx >= 0 ? lines[idx] : null;
+    const next = lines[idx + 1];
+    const text = cur && cur.text ? cur.text : '♪ ♪ ♪';
+    const span = cur && next ? Math.max(400, next.t - cur.t) : 4000;
+    const fill = cur && cur.text ? Math.min(1, Math.max(0, (ms - cur.t) / (span * 0.9))) : 1;
+    const age = this.realTime - st.changedAt;
+    const appear = Math.min(1, (this.realTime - st.shownAt) / 0.6);
+    const style = this.lyricStyle();
+    this.bctx.save();
+    this.bctx.globalAlpha = appear;
+    this.withOffset(this.layerOffset(2), () => {
+      this[`lyric_${style}`](text, fill, age, { ...info, idx, count: lines.length });
+    });
+    this.bctx.restore();
+  }
+
+  // City: a neon sign hanging on two cables
+  lyric_neon(text, fill, age) {
+    const pal = this.theme.palette;
+    const px = 9;
+    const m = this.margin;
+    const rows = this.wrapLyric(text, px, this.W - m * 2 - 40);
+    const { w, h } = this.measureRows(rows, px);
+    const bw = w + 12;
+    const bh = h + 8;
+    const x = Math.round(this.W / 2 - bw / 2);
+    const y = m + 22;
+    const t = this.realTime;
+    const bg = '#0b0716';
+    const tube = mixHex(pal.accent2, '#ffffff', 0.25);
+    // cables
+    this.px(x + 6, m, 1, y - m, 'rgba(20,20,30,0.9)');
+    this.px(x + bw - 7, m, 1, y - m, 'rgba(20,20,30,0.9)');
+    // power-on flicker for a new line, plus a rare random buzz
+    const flick = age < 0.35 ? Math.random() < 0.45 : Math.random() < 0.006;
+    const on = flick ? 0.25 : 1;
+    this.pen.glow(this.W / 2, y + bh / 2, bw * 0.55, pal.accent, 0.18 * on);
+    this.px(x, y, bw, bh, 'rgba(11,7,22,0.88)');
+    // tube border
+    const bc = flick ? mixHex(tube, bg, 0.6) : tube;
+    this.px(x + 1, y + 1, bw - 2, 1, bc);
+    this.px(x + 1, y + bh - 2, bw - 2, 1, bc);
+    this.px(x + 1, y + 1, 1, bh - 2, bc);
+    this.px(x + bw - 2, y + 1, 1, bh - 2, bc);
+    const lit = flick ? mixHex(pal.accent, bg, 0.5) : mixHex(pal.accent, '#ffffff', 0.45);
+    const dim = mixHex(pal.accent, bg, 0.72);
+    const head = this.drawLyricRows(rows, px, this.W / 2, y + 4, { lit, dim, outline: bg }, fill);
+    if (head && !flick) this.pen.glow(head.x, head.y, 6, pal.accent, 0.35 + Math.sin(t * 20) * 0.08);
+  }
+
+  // Café: chalk words get written on the menu board as they're sung
+  lyric_chalk(text, fill, age, info) {
+    const m = this.margin;
+    const px = 9;
+    const rows = this.wrapLyric(text, px, this.W - m * 2 - 50);
+    const { w, h } = this.measureRows(rows, px);
+    const title = String(info.title || '').replace(/\s*[([].*$/, '').slice(0, 26);
+    const bw = Math.max(w, title.length * 4.5) + 18;
+    const bh = h + 20;
+    const x = Math.round(this.W / 2 - bw / 2);
+    const y = m + 22;
+    const board = '#1e3a2f';
+    const chalk = '#eef2e6';
+    // nail and string
+    this.px(Math.round(this.W / 2), m + 10, 2, 2, '#9a9a9a');
+    for (let i = 0; i <= 12; i++) {
+      const k = i / 12;
+      this.px(Math.round(this.W / 2 + (x + 4 - this.W / 2) * k), Math.round(m + 11 + (y - m - 11) * k), 1, 1, '#c9b48a');
+      this.px(Math.round(this.W / 2 + (x + bw - 5 - this.W / 2) * k), Math.round(m + 11 + (y - m - 11) * k), 1, 1, '#c9b48a');
+    }
+    this.px(x - 2, y - 2, bw + 4, bh + 4, '#6b4423');
+    this.px(x - 1, y - 1, bw + 2, 1, '#8a5a2b');
+    this.px(x, y, bw, bh, board);
+    // old chalk ghosts on the board
+    this.px(x + 4, y + bh - 5, Math.round(bw * 0.3), 1, 'rgba(255,255,255,0.06)');
+    if (title) {
+      const tsp = this.textSprite(title, mixHex(this.theme.palette.accent, '#ffffff', 0.4), board, 7);
+      this.bctx.drawImage(tsp, Math.round(this.W / 2 - tsp.width / 2), y + 2);
+      this.px(Math.round(this.W / 2 - tsp.width / 2) + 2, y + 2 + tsp.height - 2, tsp.width - 4, 1, 'rgba(238,242,230,0.35)');
+    }
+    // eraser smudge when the line changes
+    if (age < 0.5) this.px(x + 3, y + 13, bw - 6, h, `rgba(238,242,230,${0.18 * (1 - age / 0.5)})`);
+    const head = this.drawLyricRows(rows, px, this.W / 2, y + 14, { lit: chalk, dim: null, outline: board }, fill);
+    if (head && Math.random() < 0.5) {
+      this.fxParticles.push({ x: head.x, y: head.y + 3, vx: (Math.random() - 0.5) * 6, vy: 2 + Math.random() * 6, g: 20, drag: 0, life: 0, max: 0.5, size: 1, color: 'rgba(238,242,230,0.8)', kind: 'spark' });
+    }
+    // chalk stick on the ledge
+    this.px(x + bw - 14, y + bh, 7, 2, chalk);
+  }
+
+  // Stadium: amber LED scoreboard
+  lyric_scoreboard(text, fill, age, info) {
+    const m = this.margin;
+    const px = 9;
+    const rows = this.wrapLyric(text, px, this.W - m * 2 - 70);
+    const { w, h } = this.measureRows(rows, px);
+    const bw = Math.max(w + 44, Math.round(this.W * 0.5));
+    const bh = h + 12;
+    const x = Math.round(this.W / 2 - bw / 2);
+    const y = m + 18;
+    const amber = '#ffb020';
+    this.px(x - 3, y - 3, bw + 6, bh + 6, '#2a2a30');
+    this.px(x - 3, y - 3, bw + 6, 1, '#4a4a55');
+    [[x - 2, y - 2], [x + bw, y - 2], [x - 2, y + bh], [x + bw, y + bh]].forEach(([bx, by]) => this.px(bx, by, 2, 2, '#77777f'));
+    this.px(x, y, bw, bh, '#060606');
+    this.px(Math.round(x + bw * 0.3), y + bh + 3, 3, 10, '#2a2a30');
+    this.px(Math.round(x + bw * 0.7), y + bh + 3, 3, 10, '#2a2a30');
+    // rolling refresh on a new line
+    const roll = age < 0.25 ? Math.round((1 - age / 0.25) * bh) : 0;
+    this.bctx.save();
+    this.bctx.beginPath();
+    this.bctx.rect(x, y + roll, bw, bh - roll);
+    this.bctx.clip();
+    this.pen.glow(this.W / 2, y + bh / 2, bw * 0.4, amber, 0.12);
+    this.drawLyricRows(rows, px, this.W / 2, y + 6, { lit: amber, dim: '#3d2a08', outline: '#060606' }, fill);
+    // side "score": line number out of total
+    const score = this.textSprite(`${Math.max(1, info.idx + 1)}`, '#ff4a3a', '#060606', 7);
+    this.bctx.drawImage(score, x + 4, y + Math.round(bh / 2 - score.height / 2));
+    const tot = this.textSprite(`${info.count}`, '#ff4a3a', '#060606', 7);
+    this.bctx.drawImage(tot, x + bw - tot.width - 4, y + Math.round(bh / 2 - tot.height / 2));
+    this.bctx.fillStyle = this.patternFor('led');
+    this.bctx.fillRect(x, y, bw, bh);
+    this.bctx.restore();
+  }
+
+  // Fairs and open country: a little plane towing a waving banner
+  lyric_banner(text, fill, age) {
+    const m = this.margin;
+    const pal = this.theme.palette;
+    const t = this.realTime;
+    const px = 9;
+    const rows = this.wrapLyric(text, px, this.W - m * 2 - 90);
+    const { w, h } = this.measureRows(rows, px);
+    const bw = w + 10;
+    const bh = h + 6;
+    const drift = Math.sin(t * 0.18) * this.W * 0.08;
+    const planeX = Math.round(this.W / 2 - (bw + 26) / 2 + drift);
+    const planeY = Math.round(m + 30 + Math.sin(t * 0.7) * 2);
+    const bx = planeX + 22;
+    const by = planeY - Math.round(bh / 2) + 2;
+    const cloth = '#f3e6c4';
+    const wave = (cx) => Math.round(Math.sin(cx * 0.22 - t * 5) * 1.2 * Math.min(1, (cx - bx) / 20));
+    // rope
+    for (let i = 0; i < 8; i++) this.px(planeX + 13 + i, planeY + 1 + Math.round(Math.sin(i * 0.8 + t * 5) * 0.5), 1, 1, '#5a4a3a');
+    // banner cloth (bent per column)
+    for (let cx = bx; cx < bx + bw; cx++) {
+      const dy = wave(cx);
+      this.px(cx, by + dy, 1, bh, cloth);
+      this.px(cx, by + dy, 1, 1, '#d9c79c');
+      this.px(cx, by + dy + bh, 1, 1, 'rgba(0,0,0,0.25)');
+    }
+    this.px(bx + bw, by + wave(bx + bw - 1), 1, bh, '#d4523e');
+    const lit = mixHex(pal.accent, '#000000', 0.3);
+    this.drawLyricRows(rows, px, bx + bw / 2, by + 3, { lit, dim: '#9c8c72', outline: cloth }, fill, { wave });
+    // the plane (facing left), propeller spinning
+    const body = '#d4523e';
+    const prop = Math.floor(t * 20) % 2;
+    const plane = [
+      '..........ww..',
+      '.p.bbbbbbbbbt.',
+      'ppbbcbbbbbbbbt',
+      '.p.bbbbbbbbb..',
+      '.....www......'
+    ];
+    this.drawPixelMap(plane.map((r, i) => (prop || i === 2 ? r : r.replace(/p/g, '.'))), planeX, planeY - 2, {
+      b: body,
+      w: mixHex(body, '#ffffff', 0.35),
+      t: mixHex(body, '#000000', 0.3),
+      c: '#bfe6ff',
+      p: '#dddddd'
+    }, '#2a1a14');
+    if (this.isNight && Math.floor(t * 2) % 2) this.px(planeX + 12, planeY - 2, 1, 1, '#ff3030');
+  }
+
+  // Water: the words shimmer on the surface
+  lyric_reflection(text, fill, age) {
+    const m = this.margin;
+    const pal = this.theme.palette;
+    const t = this.realTime;
+    const px = 9;
+    const rows = this.wrapLyric(text, px, this.W - m * 2 - 30);
+    const { h } = this.measureRows(rows, px);
+    const hy = this.horizonY();
+    const y = Math.round(Math.min(this.H - m - 16 - h, hy + (this.H - m - hy) * 0.35));
+    // a ripple runs through the words when a new line arrives, then they settle to a gentle shimmer
+    const ripple = age < 0.7 ? (1 - age / 0.7) * 2.5 : 0;
+    // a thin shimmer band slides down through the words; the rest of the letters stay straight
+    const band = (t * 9) % (h + 10) - 4;
+    const rowShift = (yy) => {
+      const ry = yy - y;
+      if (ripple > 0) return Math.round(Math.sin(ry * 0.9 + t * 6) * ripple);
+      return ry >= band && ry < band + 2 ? 1 : 0;
+    };
+    const water = mixHex(pal.ground[0], '#000000', 0.2);
+    const edge = mixHex(water, '#000000', 0.3);
+    this.drawLyricRows(rows, px, this.W / 2, y, { lit: '#fff6e0', dim: mixHex(pal.uiText, edge, 0.55), outline: edge }, fill, { rowShift });
+    // glints and ripple lines
+    for (let i = 0; i < 6; i++) {
+      const gx = Math.round(this.W / 2 + Math.sin(t * 0.7 + i * 2.1) * this.W * 0.22);
+      const gy = y + h + 2 + (i % 3) * 2;
+      const len = 3 + ((i * 7) % 5);
+      this.px(gx, gy, len, 1, rgba('#ffffff', 0.25 + 0.2 * Math.sin(t * 3 + i)));
+    }
+  }
+
+  // Rooms: a little retro TV
+  lyric_screen(text, fill, age) {
+    const m = this.margin;
+    const pal = this.theme.palette;
+    const px = 9;
+    const rows = this.wrapLyric(text, px, this.W - m * 2 - 60);
+    const { w, h } = this.measureRows(rows, px);
+    const sw = w + 12;
+    const sh = h + 10;
+    const x = Math.round(this.W / 2 - sw / 2);
+    const y = m + 26;
+    const t = this.realTime;
+    const casing = '#3d3a44';
+    const screen = '#0d1a16';
+    // antenna
+    for (let i = 0; i < 9; i++) {
+      this.px(Math.round(this.W / 2 - 2 - i * 0.8), y - 6 - i, 1, 1, '#8a8a92');
+      this.px(Math.round(this.W / 2 + 2 + i * 0.8), y - 6 - i, 1, 1, '#8a8a92');
+    }
+    this.px(Math.round(this.W / 2) - 3, y - 6, 7, 2, casing);
+    // casing with knobs
+    this.px(x - 5, y - 4, sw + 18, sh + 8, casing);
+    this.px(x - 5, y - 4, sw + 18, 1, mixHex(casing, '#ffffff', 0.2));
+    this.px(x + sw + 4, y + 2, 4, 4, '#8a8a92');
+    this.px(x + sw + 4, y + 9, 4, 4, '#8a8a92');
+    this.px(x + sw + 5, y + 3, 1, 2, '#2a2a30');
+    this.px(x - 2, y + sh + 4, 3, 3, '#2a2a30');
+    this.px(x + sw + 10, y + sh + 4, 3, 3, '#2a2a30');
+    // screen
+    this.px(x, y, sw, sh, screen);
+    this.pen.glow(this.W / 2, y + sh / 2, sw * 0.5, pal.accent, 0.12);
+    if (age < 0.22) {
+      // static between lines
+      for (let i = 0; i < sw * sh * 0.35; i++) {
+        this.px(x + Math.floor(Math.random() * sw), y + Math.floor(Math.random() * sh), 1, 1, Math.random() < 0.5 ? '#cfd8d4' : '#56605c');
+      }
+    } else {
+      this.drawLyricRows(rows, px, this.W / 2, y + 5, { lit: mixHex(pal.accent, '#ffffff', 0.5), dim: mixHex(pal.accent, screen, 0.7), outline: screen }, fill);
+    }
+    this.bctx.fillStyle = this.patternFor('scan');
+    this.bctx.fillRect(x, y, sw, sh);
+    // rolling bar
+    const roll = Math.floor((t * 12) % (sh + 6)) - 3;
+    if (roll >= 0 && roll < sh) this.px(x, y + roll, sw, 2, 'rgba(255,255,255,0.05)');
+    this.px(x, y, sw, 1, 'rgba(255,255,255,0.12)');
   }
 
   // Warm pixel lantern glow that follows the mouse in night scenes

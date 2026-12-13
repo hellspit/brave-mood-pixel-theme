@@ -30,6 +30,7 @@
   },
   "host_permissions": [
     "https://api.spotify.com/*",
-    "https://accounts.spotify.com/*"
+    "https://accounts.spotify.com/*",
+    "https://lrclib.net/*"
   ]
 }

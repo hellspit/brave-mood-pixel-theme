@@ -130,7 +130,7 @@
         <h2>Mood</h2>
         <div class="head-actions">
           <button id="btn-special-50" class="mini-btn" type="button" title="Bonus #50 Animation">#50</button>
-          <button id="btn-random" class="mini-btn" type="button" title="Randomize from 50">Shuffle</button>
+          <button id="btn-random" class="mini-btn" type="button" title="Randomize from 50 (or press L for any scene)">Shuffle</button>
         </div>
       </div>
       <div id="mood-grid" class="pill-grid"></div>
@@ -235,6 +235,7 @@
       </div>
     </section>
 
+
     <!-- Music: Spotify auto-music -->
     <section class="sidebar-section">
       <div class="section-head">
@@ -254,6 +255,24 @@
       <div class="setting-row">
         <span class="setting-label">Auto music</span>
         <button class="mini-btn" type="button" data-toggle="music">Off</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Lyrics in scene</span>
+        <span id="lyrics-info" class="setting-value lyrics-info"></span>
+        <button class="mini-btn" type="button" data-toggle="lyrics">On</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Lyrics style</span>
+        <select id="lyrics-style" class="setting-select" aria-label="Where lyrics appear">
+          <option value="auto">Fits the scene</option>
+          <option value="random">Random each scene</option>
+          <option value="neon">Neon sign</option>
+          <option value="chalk">Chalkboard</option>
+          <option value="scoreboard">Scoreboard</option>
+          <option value="banner">Plane banner</option>
+          <option value="reflection">On the water</option>
+          <option value="screen">Retro TV</option>
+        </select>
       </div>
       <div class="setting-row">
         <span class="setting-label">Change music</span>

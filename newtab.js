@@ -6,6 +6,7 @@ import { exportBraveBrowserThemeZip } from './src/themeExporter.js';
 import { hexToRgb } from './src/pixelHelpers.js';
 import { Spotify, getRedirectUrl } from './src/spotify.js';
 import { VIBES, TIMES, vibeFor, timeOfDay, musicQuery } from './src/music.js';
+import { getLyrics } from './src/lyrics.js';
 
 const canvas = document.getElementById('pixel-canvas');
 const engine = new PixelEngine(canvas);
@@ -62,6 +63,7 @@ const spotifyRedirectEl = document.getElementById('spotify-redirect');
 const btnCopyRedirect = document.getElementById('btn-copy-redirect');
 const spotifyClientInput = document.getElementById('spotify-client-id');
 const musicSwitchSelect = document.getElementById('music-switch');
+const lyricsStyleSelect = document.getElementById('lyrics-style');
 const musicVibeEl = document.getElementById('music-vibe');
 const btnMusicNow = document.getElementById('btn-music-now');
 const btnMusicPin = document.getElementById('btn-music-pin');
@@ -73,6 +75,7 @@ const npArtist = document.getElementById('np-artist');
 const npPrev = document.getElementById('np-prev');
 const npPlay = document.getElementById('np-play');
 const npNext = document.getElementById('np-next');
+const lyricsInfoEl = document.getElementById('lyrics-info');
 const npTime = document.getElementById('np-time');
 const musicVolume = document.getElementById('music-volume');
 const musicVolumeValue = document.getElementById('music-volume-value');
@@ -308,6 +311,9 @@ function applyDisplaySettings(s) {
   });
   engine.setParallax(s.parallax);
   engine.setCursorLight(s.cursorLight);
+  engine.setLyricMode(s.lyricsStyle);
+  lyricsStyleSelect.value = s.lyricsStyle || 'auto';
+  lyricsStyleSelect.disabled = !s.lyrics;
 
   musicSwitchSelect.value = s.musicSwitch;
   if (document.activeElement !== spotifyClientInput) spotifyClientInput.value = s.spotifyClientId || '';
@@ -377,9 +383,9 @@ function setMusicStatus(text, isError = false) {
 }
 
 // Play something and confirm the device really started it
-async function playAndVerify(kind, uri, label, { manual }) {
+async function playAndVerify(kind, uri, label, { manual, artist = '' }) {
   const pref = currentSettings.musicDevice;
-  const device = kind === 'track' ? await spotify.playTrack(uri, pref) : await spotify.playContext(uri, pref);
+  const device = kind === 'track' ? await spotify.playTrack(uri, pref, artist) : await spotify.playContext(uri, pref);
   setMusicStatus(`Starting "${label}"${device ? ` on ${device}` : ''}...`);
   const check = await spotify.verifyPlaying(uri);
   refreshNowPlaying();
@@ -582,6 +588,47 @@ function drawPixelArt(url) {
   img.src = url;
 }
 
+// ---------- Karaoke lyrics ----------
+let lyricsTrackId = null;
+let lyricsData = null;
+
+function setLyricsInfo(text) {
+  if (lyricsInfoEl) lyricsInfoEl.textContent = text;
+}
+
+async function loadLyricsFor(item) {
+  if (!currentSettings || !currentSettings.lyrics) return;
+  const id = item.id || item.uri;
+  if (id === lyricsTrackId) return;
+  lyricsTrackId = id;
+  lyricsData = null;
+  if (item.type === 'episode') {
+    setLyricsInfo('');
+    return;
+  }
+  setLyricsInfo('looking...');
+  try {
+    const result = await getLyrics({
+      id,
+      title: item.name,
+      artist: (item.artists && item.artists[0] && item.artists[0].name) || '',
+      album: (item.album && item.album.name) || '',
+      durationMs: item.duration_ms
+    });
+    if (lyricsTrackId !== id) return; // song changed meanwhile
+    lyricsData = result;
+    setLyricsInfo(result.status === 'synced' ? 'synced ♪' : result.status === 'instrumental' ? 'instrumental' : 'none for this song');
+  } catch {
+    if (lyricsTrackId === id) setLyricsInfo('lyrics unavailable');
+  }
+}
+
+engine.setLyrics(() => {
+  if (!currentSettings || !currentSettings.lyrics || !lyricsData || lyricsData.status !== 'synced') return null;
+  if (!playerSync || nowPlayingEl.hidden) return null;
+  return { lines: lyricsData.lines, ms: songProgressMs() + 200, playing: playerSync.playing, title: npTitle.textContent };
+});
+
 async function refreshNowPlaying() {
   if (!spotify.connected || document.visibilityState !== 'visible') {
     nowPlayingEl.hidden = true;
@@ -594,9 +641,11 @@ async function refreshNowPlaying() {
     if (!item) {
       nowPlayingEl.hidden = true;
       playerSync = null;
+      setLyricsInfo('');
       return;
     }
     nowPlayingEl.hidden = false;
+    loadLyricsFor(item);
     playerSync = {
       progressMs: st.progress_ms || 0,
       durationMs: item.duration_ms || 1,
@@ -637,6 +686,12 @@ async function playerAction(fn) {
 async function toggleSetting(key) {
   currentSettings = await saveSettings({ [key]: !currentSettings[key] });
   applyDisplaySettings(currentSettings);
+  if (key === 'lyrics') {
+    lyricsTrackId = null;
+    lyricsData = null;
+    setLyricsInfo('');
+    if (currentSettings.lyrics) refreshNowPlaying();
+  }
   if (key === 'music' && currentSettings.music) {
     if (!spotify.connected) setMusicStatus('Connect Spotify first.', true);
     else updateMusic(true);
@@ -1099,6 +1154,11 @@ document.addEventListener('keydown', (e) => {
   } else if (!typing && (e.key === 's' || e.key === 'S')) {
     e.preventDefault();
     setSidebarOpen(!document.body.classList.contains('sidebar-open'));
+  } else if (!typing && (e.key === 'l' || e.key === 'L') && currentSettings && !e.repeat) {
+    // Shuffle to a random scene, like the Shuffle buttons
+    e.preventDefault();
+    const pick = pickRandomScene(currentSettings.rotatePool || 'all', getActiveTheme());
+    selectTheme(pick.sel);
   } else if (!typing && (e.key === 'b' || e.key === 'B')) {
     e.preventDefault();
     setLeftSidebarOpen(!document.body.classList.contains('left-sidebar-open'));
@@ -1271,6 +1331,13 @@ spotifyClientInput.addEventListener('change', async () => {
   await spotify.init(currentSettings.spotifyClientId);
   renderMusicUi();
 });
+// Lyric style: sidebar picker and the L key
+async function setLyricsStyle(style) {
+  currentSettings = await saveSettings({ lyricsStyle: style });
+  applyDisplaySettings(currentSettings);
+}
+lyricsStyleSelect.addEventListener('change', () => setLyricsStyle(lyricsStyleSelect.value));
+
 musicSwitchSelect.addEventListener('change', async () => {
   currentSettings = await saveSettings({ musicSwitch: musicSwitchSelect.value });
   applyDisplaySettings(currentSettings);
@@ -1369,7 +1436,7 @@ function renderResultGroup(title, items) {
       btn.classList.add('loading');
       setMusicStatus(`Starting "${it.name}"...`);
       try {
-        const device = await playAndVerify(it.kind, it.uri, it.name, { manual: true });
+        const device = await playAndVerify(it.kind, it.uri, it.name, { manual: true, artist: it.artist });
         btn.classList.add('playing');
         setMusicStatus(`Playing "${it.name}"${device ? ` on ${device}` : ''}.`);
         setTimeout(refreshNowPlaying, 700);

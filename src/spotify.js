@@ -241,8 +241,30 @@ export class Spotify {
     return device;
   }
 
-  playTrack(uri, preferredId = '') {
-    return this.play({ uris: [uri] }, preferredId);
+  // Play a song, then keep going with more songs by the same artist (a lone song would just stop)
+  async playTrack(uri, preferredId = '', artist = '') {
+    const uris = artist ? await this.trackMix(uri, artist).catch(() => [uri]) : [uri];
+    return this.play({ uris }, preferredId);
+  }
+
+  async trackMix(uri, artist) {
+    const uris = [uri];
+    const seen = new Set();
+    const key = (name) => String(name || '').toLowerCase().replace(/\s*[([-].*$/, '').trim();
+    const q = encodeURIComponent(`artist:"${artist}"`);
+    for (const offset of [0, 10]) {
+      const json = await this.api('GET', `/search?type=track&limit=10&offset=${offset}&market=from_token&q=${q}`);
+      ((json && json.tracks && json.tracks.items) || []).forEach((t) => {
+        if (!t || t.is_playable === false || t.uri === uri) return;
+        const k = key(t.name);
+        if (seen.has(k)) return; // skip remixes / repeats of the same song
+        seen.add(k);
+        uris.push(t.uri);
+      });
+    }
+    // The chosen song first, the rest in a fresh order each time
+    const rest = uris.slice(1).sort(() => Math.random() - 0.5);
+    return [uri, ...rest];
   }
 
   setVolume(percent) {
@@ -262,6 +284,7 @@ export class Spotify {
       uri: t.uri,
       name: t.name,
       sub: (t.artists || []).map((a) => a.name).join(', '),
+      artist: (t.artists && t.artists[0] && t.artists[0].name) || '',
       image: pickImage(t.album && t.album.images)
     }));
     const playlists = ((json && json.playlists && json.playlists.items) || []).filter(Boolean).map((p) => ({

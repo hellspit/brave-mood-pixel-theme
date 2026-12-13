@@ -22,7 +22,9 @@ export const DEFAULT_SETTINGS = {
   musicSwitch: 'vibe', // when to change music: 'vibe' | 'time' | 'manual'
   musicPins: {},       // vibe -> Spotify playlist/album URI chosen by the user
   musicDevice: '',     // preferred Spotify device id ('' = whichever is active)
-  spotifyClientId: ''  // the user's own Spotify developer app Client ID
+  spotifyClientId: '', // the user's own Spotify developer app Client ID
+  lyrics: true,        // karaoke lyrics in the scene for the playing song
+  lyricsStyle: 'auto'  // 'auto' (fits the scene) | 'random' | 'neon' | 'chalk' | 'scoreboard' | 'banner' | 'reflection' | 'screen'
 };
 
 const STORAGE_KEY = 'moodPixelThemeSettings';
