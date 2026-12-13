@@ -13,6 +13,7 @@ engine.resize = function resizePopup() {
   this.canvas.width = w;
   this.canvas.height = h;
   this.ctx.imageSmoothingEnabled = false;
+  this.margin = 0; // no parallax in the small preview
   this.H = 216;
   this.W = Math.round(this.H * (w / h));
   this.buf.width = this.W;
@@ -101,7 +102,7 @@ function applyPopupTheme(theme, settings) {
     }
   }
 
-  engine.setTransition(settings.transition);
+  engine.setTransition(settings.transition === 'dissolve' && settings.transitionV !== 2 ? 'crossfade' : settings.transition);
   engine.setTheme(theme);
 
   const inMoodMode = !theme.worldIndex;

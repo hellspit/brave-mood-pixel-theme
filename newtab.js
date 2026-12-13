@@ -4,9 +4,12 @@ import { PixelEngine } from './src/pixelEngine.js';
 import { loadSettings, onSettingsChange, saveSettings } from './src/storage.js';
 import { exportBraveBrowserThemeZip } from './src/themeExporter.js';
 import { hexToRgb } from './src/pixelHelpers.js';
+import { Spotify, getRedirectUrl } from './src/spotify.js';
+import { VIBES, TIMES, vibeFor, timeOfDay, musicQuery } from './src/music.js';
 
 const canvas = document.getElementById('pixel-canvas');
 const engine = new PixelEngine(canvas);
+const spotify = new Spotify();
 
 const sidebarToggle = document.getElementById('sidebar-toggle');
 const sidebarClose = document.getElementById('sidebar-close');
@@ -52,6 +55,36 @@ const rotatePoolSelect = document.getElementById('rotate-pool');
 const pixelSizeGroup = document.getElementById('pixel-size-group');
 const clockSizeGroup = document.getElementById('clock-size-group');
 const transitionSelect = document.getElementById('transition-select');
+const toggleButtons = document.querySelectorAll('[data-toggle]');
+const btnSpotifyConnect = document.getElementById('btn-spotify-connect');
+const spotifySetup = document.getElementById('spotify-setup');
+const spotifyRedirectEl = document.getElementById('spotify-redirect');
+const btnCopyRedirect = document.getElementById('btn-copy-redirect');
+const spotifyClientInput = document.getElementById('spotify-client-id');
+const musicSwitchSelect = document.getElementById('music-switch');
+const musicVibeEl = document.getElementById('music-vibe');
+const btnMusicNow = document.getElementById('btn-music-now');
+const btnMusicPin = document.getElementById('btn-music-pin');
+const musicStatusEl = document.getElementById('music-status');
+const nowPlayingEl = document.getElementById('now-playing');
+const npArt = document.getElementById('np-art');
+const npTitle = document.getElementById('np-title');
+const npArtist = document.getElementById('np-artist');
+const npPrev = document.getElementById('np-prev');
+const npPlay = document.getElementById('np-play');
+const npNext = document.getElementById('np-next');
+const npTime = document.getElementById('np-time');
+const musicVolume = document.getElementById('music-volume');
+const musicVolumeValue = document.getElementById('music-volume-value');
+const musicSearchForm = document.getElementById('music-search-form');
+const musicSearchInput = document.getElementById('music-search');
+const musicResultsEl = document.getElementById('music-results');
+const musicDeviceSelect = document.getElementById('music-device');
+const btnDeviceRefresh = document.getElementById('btn-device-refresh');
+const noDeviceHelp = document.getElementById('no-device-help');
+const btnOpenWebPlayer = document.getElementById('btn-open-webplayer');
+const btnOpenApp = document.getElementById('btn-open-app');
+const deviceWaitEl = document.getElementById('device-wait');
 
 let currentSettings = null;
 let galleryVisible = false;
@@ -69,6 +102,7 @@ function setSidebarOpen(open) {
   document.getElementById('sidebar').setAttribute('aria-hidden', String(!open));
   if (open) {
     setTimeout(() => searchInput.focus(), 120);
+    refreshDevices();
   }
 }
 
@@ -266,6 +300,347 @@ function applyDisplaySettings(s) {
 
   transitionSelect.value = s.transition;
   engine.setTransition(s.transition);
+
+  toggleButtons.forEach((b) => {
+    const on = !!s[b.dataset.toggle];
+    b.textContent = on ? 'On' : 'Off';
+    b.classList.toggle('active', on);
+  });
+  engine.setParallax(s.parallax);
+  engine.setCursorLight(s.cursorLight);
+
+  musicSwitchSelect.value = s.musicSwitch;
+  if (document.activeElement !== spotifyClientInput) spotifyClientInput.value = s.spotifyClientId || '';
+  renderMusicUi();
+}
+
+// ---------- Spotify auto-music ----------
+const MUSIC_STATE_KEY = 'musicState';
+const MUSIC_CACHE_KEY = 'musicCache';
+const MUSIC_COOLDOWN_MS = 10 * 60 * 1000; // change music at most every 10 minutes
+const PLAYLIST_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
+let musicTimer = null;
+let pendingMusicSwitch = false; // vibe changed: switch when the current song ends
+let musicBusy = false;
+let lastPlayer = null;
+let lastArtUrl = '';
+let playerSync = null; // { progressMs, durationMs, playing, at } for smooth progress between polls
+let volumeDragging = false;
+let volumeTimer = null;
+
+function songProgressMs() {
+  if (!playerSync) return 0;
+  const ms = playerSync.progressMs + (playerSync.playing ? performance.now() - playerSync.at : 0);
+  return Math.min(playerSync.durationMs, ms);
+}
+
+engine.setMusicProgress(() => {
+  if (!playerSync || nowPlayingEl.hidden || !playerSync.durationMs) return null;
+  return { fraction: songProgressMs() / playerSync.durationMs, playing: playerSync.playing };
+});
+
+function formatMs(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function updateSongTime() {
+  if (!playerSync || nowPlayingEl.hidden) return;
+  npTime.textContent = `${formatMs(songProgressMs())} / ${formatMs(playerSync.durationMs)}`;
+  // Vibe changed earlier: start the new music right as this song ends
+  if (pendingMusicSwitch && playerSync.playing && playerSync.durationMs - songProgressMs() < 1500) {
+    pendingMusicSwitch = false;
+    updateMusic(false, { atSongEnd: true });
+    return;
+  }
+  // Song finished: fetch the next one straight away
+  if (playerSync.playing && songProgressMs() >= playerSync.durationMs - 300) {
+    playerSync.playing = false;
+    setTimeout(refreshNowPlaying, 1200);
+  }
+}
+
+const localGet = (key) =>
+  new Promise((resolve) => {
+    if (typeof chrome === 'undefined' || !chrome.storage) return resolve(undefined);
+    chrome.storage.local.get([key], (r) => resolve(r[key]));
+  });
+const localSet = (obj) =>
+  new Promise((resolve) => {
+    if (typeof chrome === 'undefined' || !chrome.storage) return resolve();
+    chrome.storage.local.set(obj, resolve);
+  });
+
+function setMusicStatus(text, isError = false) {
+  musicStatusEl.textContent = text || '';
+  musicStatusEl.classList.toggle('error', isError);
+}
+
+// Play something and confirm the device really started it
+async function playAndVerify(kind, uri, label, { manual }) {
+  const pref = currentSettings.musicDevice;
+  const device = kind === 'track' ? await spotify.playTrack(uri, pref) : await spotify.playContext(uri, pref);
+  setMusicStatus(`Starting "${label}"${device ? ` on ${device}` : ''}...`);
+  const check = await spotify.verifyPlaying(uri);
+  refreshNowPlaying();
+  if (!check.ok) {
+    const where = device || 'your Spotify player';
+    const err = new Error(
+      `Spotify accepted the request, but ${where} didn't start playing. ` +
+        (/web player/i.test(where)
+          ? 'Open the Spotify Web Player tab and press play there once (browsers block sound until you click a page). If it still stays at 0:00, use the Spotify desktop app instead.'
+          : 'Open the Spotify app on that device and press play once.')
+    );
+    err.code = 'NOT_STARTED';
+    throw err;
+  }
+  if (manual) {
+    // The user chose this: Auto music must not replace it for a while
+    const { vibe, time } = currentVibe();
+    const changeKey = currentSettings.musicSwitch === 'time' ? time : `${vibe}|${time}`;
+    await localSet({ [MUSIC_STATE_KEY]: { changeKey, at: Date.now(), uri, manual: true } });
+  }
+  noDeviceHelp.hidden = true;
+  return device;
+}
+
+// What to play once a Spotify player shows up (set when playing failed for lack of one)
+let pendingPlay = null;
+
+function showMusicError(e, retry = null) {
+  if (e && e.code === 'NO_DEVICE') {
+    noDeviceHelp.hidden = false;
+    pendingPlay = retry;
+  }
+  setMusicStatus((e && e.message) || String(e), true);
+}
+
+// After opening the app or web player: wait for it to register, then play what was asked
+let waitingForDevice = false;
+async function waitForDevice(label) {
+  if (waitingForDevice) return;
+  waitingForDevice = true;
+  deviceWaitEl.textContent = `Waiting for ${label}...`;
+  const until = Date.now() + 25000;
+  try {
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const list = await spotify.devices().catch(() => null);
+      const devices = ((list && list.devices) || []).filter((d) => !d.is_restricted);
+      if (devices.length) {
+        deviceWaitEl.textContent = '';
+        noDeviceHelp.hidden = true;
+        await refreshDevices();
+        const retry = pendingPlay;
+        pendingPlay = null;
+        if (retry) retry();
+        else setMusicStatus(`Spotify is ready on ${devices[0].name}.`);
+        return;
+      }
+    }
+    deviceWaitEl.textContent = '';
+    setMusicStatus(
+      `${label} still isn't showing up. In the Spotify app press play on any song once, and check it's signed in to the same Spotify account you connected here.`,
+      true
+    );
+  } finally {
+    waitingForDevice = false;
+  }
+}
+
+// List open Spotify players so the user can choose where music plays
+async function refreshDevices() {
+  if (!spotify.connected) return;
+  try {
+    const list = await spotify.devices();
+    const devices = ((list && list.devices) || []).filter((d) => !d.is_restricted);
+    musicDeviceSelect.innerHTML = '';
+    if (!devices.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'No Spotify player open';
+      musicDeviceSelect.appendChild(opt);
+      noDeviceHelp.hidden = false;
+      return;
+    }
+    noDeviceHelp.hidden = true;
+    const auto = document.createElement('option');
+    auto.value = '';
+    auto.textContent = 'Whichever is active';
+    musicDeviceSelect.appendChild(auto);
+    devices.forEach((d) => {
+      const opt = document.createElement('option');
+      opt.value = d.id;
+      opt.textContent = `${d.name} (${d.type})${d.is_active ? ' \u25CF' : ''}`;
+      musicDeviceSelect.appendChild(opt);
+    });
+    const preferred = currentSettings.musicDevice;
+    musicDeviceSelect.value = devices.some((d) => d.id === preferred) ? preferred : '';
+  } catch (e) {
+    setMusicStatus(e.message, true);
+  }
+}
+
+function currentVibe() {
+  const vibe = vibeFor(getActiveTheme());
+  const time = timeOfDay();
+  return { vibe, time, key: `${vibe}|${time}` };
+}
+
+function renderMusicUi() {
+  if (!currentSettings) return;
+  const connected = spotify.connected;
+  spotifySetup.hidden = connected;
+  btnSpotifyConnect.textContent = connected ? 'Disconnect' : 'Connect';
+  btnSpotifyConnect.classList.toggle('accent', !connected);
+  const redirect = getRedirectUrl();
+  if (redirect) spotifyRedirectEl.textContent = redirect;
+  btnCopyRedirect.disabled = !redirect;
+  [btnMusicNow, btnMusicPin, musicSwitchSelect, musicVolume, musicSearchInput].forEach((el) => {
+    el.disabled = !connected;
+  });
+  const { vibe, time } = currentVibe();
+  const pinned = currentSettings.musicPins && currentSettings.musicPins[vibe] ? ' · pinned' : '';
+  musicVibeEl.textContent = `${VIBES[vibe].label} · ${TIMES[time].label}${pinned}`;
+  if (!spotify.available) setMusicStatus('Spotify works when this is loaded as an extension.');
+}
+
+function scheduleMusicUpdate() {
+  clearTimeout(musicTimer);
+  musicTimer = setTimeout(() => updateMusic(false), 1500);
+}
+
+async function findPlaylistUri(vibe, time) {
+  const pinned = currentSettings.musicPins && currentSettings.musicPins[vibe];
+  if (pinned) return { uri: pinned, name: 'your pinned playlist' };
+  const query = musicQuery(vibe, time);
+  const cache = (await localGet(MUSIC_CACHE_KEY)) || {};
+  const hit = cache[query];
+  if (hit && Date.now() - hit.at < PLAYLIST_CACHE_MS) return hit;
+  const found = await spotify.searchPlaylist(query);
+  if (!found) throw new Error(`No playlist found for "${query}".`);
+  cache[query] = { ...found, at: Date.now() };
+  await localSet({ [MUSIC_CACHE_KEY]: cache });
+  return found;
+}
+
+// Start music for the current scene & time when needed (force = user asked for it)
+async function updateMusic(force, opts = {}) {
+  renderMusicUi();
+  if (!currentSettings || !spotify.connected || musicBusy) return;
+  if (!force && (!currentSettings.music || document.visibilityState !== 'visible')) return;
+  const { vibe, time, key } = currentVibe();
+  const mode = currentSettings.musicSwitch;
+  const changeKey = mode === 'time' ? time : key;
+  if (!force) {
+    if (mode === 'manual') return;
+    const state = (await localGet(MUSIC_STATE_KEY)) || {};
+    if (state.changeKey === changeKey) return;
+    if (state.at && Date.now() - state.at < MUSIC_COOLDOWN_MS) return;
+    if (state.manual && Date.now() - state.at < 60 * 60 * 1000) return; // user picked music in the last hour
+    // Something the user started themselves is playing: leave it alone
+    const live = await spotify.playerState().catch(() => null);
+    if (live && live.is_playing) {
+      const liveUri = (live.context && live.context.uri) || (live.item && live.item.uri);
+      if (liveUri && liveUri !== state.uri) return;
+      // Never cut a song off: wait for it to finish, then switch
+      const remaining = ((live.item && live.item.duration_ms) || 0) - (live.progress_ms || 0);
+      if (!opts.atSongEnd && remaining > 4000) {
+        if (!pendingMusicSwitch) setMusicStatus(`New vibe (${VIBES[vibe].label} · ${TIMES[time].label}): music changes after this song.`);
+        pendingMusicSwitch = true;
+        return;
+      }
+    }
+  }
+  pendingMusicSwitch = false;
+  musicBusy = true;
+  try {
+    const playlist = await findPlaylistUri(vibe, time);
+    setMusicStatus(`Finding music for ${VIBES[vibe].label.toLowerCase()} · ${TIMES[time].label.toLowerCase()}...`);
+    await localSet({ [MUSIC_STATE_KEY]: { changeKey, at: Date.now(), uri: playlist.uri } });
+    const device = await playAndVerify('playlist', playlist.uri, playlist.name, { manual: false });
+    setMusicStatus(`Playing "${playlist.name}"${device ? ` on ${device}` : ''}.`);
+    setTimeout(refreshNowPlaying, 800);
+    noDeviceHelp.hidden = true;
+  } catch (e) {
+    showMusicError(e, () => updateMusic(true));
+  } finally {
+    musicBusy = false;
+  }
+}
+
+function drawPixelArt(url) {
+  if (!url || url === lastArtUrl) return;
+  lastArtUrl = url;
+  const img = new Image();
+  img.onload = () => {
+    const ctx = npArt.getContext('2d');
+    ctx.imageSmoothingEnabled = true; // average down to 16x16, then show it with crisp pixels
+    ctx.clearRect(0, 0, 16, 16);
+    ctx.drawImage(img, 0, 0, 16, 16);
+  };
+  img.src = url;
+}
+
+async function refreshNowPlaying() {
+  if (!spotify.connected || document.visibilityState !== 'visible') {
+    nowPlayingEl.hidden = true;
+    return;
+  }
+  try {
+    const st = await spotify.playerState();
+    lastPlayer = st;
+    const item = st && st.item;
+    if (!item) {
+      nowPlayingEl.hidden = true;
+      playerSync = null;
+      return;
+    }
+    nowPlayingEl.hidden = false;
+    playerSync = {
+      progressMs: st.progress_ms || 0,
+      durationMs: item.duration_ms || 1,
+      playing: !!st.is_playing,
+      at: performance.now()
+    };
+    updateSongTime();
+    const dev = st.device;
+    if (dev && !volumeDragging) {
+      const canVolume = dev.supports_volume !== false && dev.volume_percent !== null && dev.volume_percent !== undefined;
+      musicVolume.disabled = !canVolume;
+      if (canVolume) musicVolume.value = String(dev.volume_percent);
+      musicVolumeValue.textContent = canVolume ? `${dev.volume_percent}%` : 'n/a';
+      musicVolume.title = canVolume ? `Volume on ${dev.name}` : `${dev.name} doesn't allow volume control from here`;
+    }
+    npTitle.textContent = item.name;
+    npArtist.textContent = (item.artists || []).map((a) => a.name).join(', ') || (item.show && item.show.name) || '';
+    npPlay.innerHTML = st.is_playing ? '&#10074;&#10074;' : '&#9654;';
+    npPlay.setAttribute('aria-label', st.is_playing ? 'Pause' : 'Play');
+    const images = (item.album && item.album.images) || item.images || [];
+    const art = images[images.length - 1] || images[0];
+    if (art) drawPixelArt(art.url);
+  } catch (e) {
+    if (e.status === 401 || !spotify.connected) renderMusicUi();
+  }
+}
+
+async function playerAction(fn) {
+  try {
+    await fn();
+  } catch (e) {
+    if (e.status === 404) e.code = 'NO_DEVICE';
+    showMusicError(e);
+  }
+  setTimeout(refreshNowPlaying, 500);
+}
+
+async function toggleSetting(key) {
+  currentSettings = await saveSettings({ [key]: !currentSettings[key] });
+  applyDisplaySettings(currentSettings);
+  if (key === 'music' && currentSettings.music) {
+    if (!spotify.connected) setMusicStatus('Connect Spotify first.', true);
+    else updateMusic(true);
+  }
 }
 
 function formatSpeed(value) {
@@ -314,6 +689,7 @@ function applyThemeToUI(theme, settings) {
   }
 
   engine.setTheme(theme);
+  scheduleMusicUpdate();
   updateTabAppearance(theme);
   renderClock(true);
   renderControls(settings, theme);
@@ -688,14 +1064,31 @@ sidebarClose.addEventListener('click', () => setSidebarOpen(false));
 leftArrowBar.addEventListener('click', () => setLeftSidebarOpen(true));
 leftSidebarClose.addEventListener('click', () => setLeftSidebarOpen(false));
 
-canvas.addEventListener('click', () => {
-  if (document.body.classList.contains('sidebar-open')) {
-    setSidebarOpen(false);
+canvas.addEventListener('click', (e) => {
+  const rightOpen = document.body.classList.contains('sidebar-open');
+  const leftOpen = document.body.classList.contains('left-sidebar-open');
+  if (rightOpen) setSidebarOpen(false);
+  if (leftOpen) setLeftSidebarOpen(false);
+  if (rightOpen || leftOpen || !currentSettings?.clickFx) return;
+  const p = engine.screenToScene(e.clientX, e.clientY, window.innerWidth, window.innerHeight);
+  // Clicking the song trail at the bottom jumps to that point in the song
+  const seekTo = engine.musicTrailHit(p.x, p.y);
+  if (seekTo !== null && playerSync) {
+    const ms = seekTo * playerSync.durationMs;
+    playerSync.progressMs = ms;
+    playerSync.at = performance.now();
+    spotify.seek(ms).catch((err) => setMusicStatus(err.message, true));
+    return;
   }
-  if (document.body.classList.contains('left-sidebar-open')) {
-    setLeftSidebarOpen(false);
-  }
+  engine.interact(p.x, p.y);
 });
+
+// Pointer drives parallax and the night lantern
+window.addEventListener('pointermove', (e) => {
+  engine.setPointer(e.clientX / window.innerWidth, e.clientY / window.innerHeight, true);
+});
+document.addEventListener('pointerleave', () => engine.setPointer(0.5, 0.5, false));
+document.documentElement.addEventListener('mouseleave', () => engine.setPointer(0.5, 0.5, false));
 
 document.addEventListener('keydown', (e) => {
   const activeTag = document.activeElement?.tagName;
@@ -709,6 +1102,18 @@ document.addEventListener('keydown', (e) => {
   } else if (!typing && (e.key === 'b' || e.key === 'B')) {
     e.preventDefault();
     setLeftSidebarOpen(!document.body.classList.contains('left-sidebar-open'));
+  } else if (!typing && spotify.connected && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    // Music keys: Space play/pause, Shift+Left/Right previous/next song
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) npPlay.click();
+    } else if (e.shiftKey && e.key === 'ArrowRight') {
+      e.preventDefault();
+      npNext.click();
+    } else if (e.shiftKey && e.key === 'ArrowLeft') {
+      e.preventDefault();
+      npPrev.click();
+    }
   }
 });
 
@@ -820,6 +1225,222 @@ rotatePoolSelect.addEventListener('change', async () => {
   applyDisplaySettings(currentSettings);
 });
 
+toggleButtons.forEach((btn) => btn.addEventListener('click', () => toggleSetting(btn.dataset.toggle)));
+
+btnSpotifyConnect.addEventListener('click', async () => {
+  try {
+    if (spotify.connected) {
+      await spotify.disconnect();
+      nowPlayingEl.hidden = true;
+      setMusicStatus('Disconnected from Spotify.');
+    } else {
+      setMusicStatus('Opening Spotify sign-in...');
+      await spotify.init(spotifyClientInput.value);
+      await spotify.connect();
+      const me = await spotify.me().catch(() => null);
+      if (me && me.product && me.product !== 'premium') {
+        setMusicStatus(`Connected as ${me.display_name || me.id}, but this account is not Premium, so playback control won't work.`, true);
+      } else {
+        setMusicStatus(`Connected${me ? ` as ${me.display_name || me.id}` : ''}.`);
+        if (!currentSettings.music) {
+          currentSettings = await saveSettings({ music: true });
+          applyDisplaySettings(currentSettings);
+        }
+        await updateMusic(true);
+      }
+      refreshNowPlaying();
+      refreshDevices();
+    }
+  } catch (e) {
+    setMusicStatus(e.message, true);
+  }
+  renderMusicUi();
+});
+btnCopyRedirect.addEventListener('click', async () => {
+  const url = getRedirectUrl();
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    setMusicStatus('Redirect URI copied.');
+  } catch {
+    setMusicStatus('Select the Redirect URI above and copy it.');
+  }
+});
+spotifyClientInput.addEventListener('change', async () => {
+  currentSettings = await saveSettings({ spotifyClientId: spotifyClientInput.value.trim() });
+  await spotify.init(currentSettings.spotifyClientId);
+  renderMusicUi();
+});
+musicSwitchSelect.addEventListener('change', async () => {
+  currentSettings = await saveSettings({ musicSwitch: musicSwitchSelect.value });
+  applyDisplaySettings(currentSettings);
+});
+btnMusicNow.addEventListener('click', () => updateMusic(true));
+
+btnDeviceRefresh.addEventListener('click', refreshDevices);
+musicDeviceSelect.addEventListener('change', async () => {
+  const id = musicDeviceSelect.value;
+  currentSettings = await saveSettings({ musicDevice: id });
+  if (!id) return;
+  try {
+    await spotify.transfer(id);
+    setMusicStatus(`Moved playback to ${musicDeviceSelect.selectedOptions[0].textContent.replace(' \u25CF', '')}.`);
+    setTimeout(refreshNowPlaying, 800);
+  } catch (e) {
+    showMusicError(e);
+  }
+});
+// The spotify: link opens the installed desktop app (Edge may ask once to allow it)
+btnOpenApp.addEventListener('click', () => {
+  setMusicStatus('Opening the Spotify app... If Edge asks, choose Open (tick "Always allow").');
+  waitForDevice('the Spotify app');
+});
+btnOpenWebPlayer.addEventListener('click', () => {
+  const url = 'https://open.spotify.com/';
+  if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) chrome.tabs.create({ url, active: true });
+  else window.open(url, '_blank', 'noopener');
+  setMusicStatus('Spotify Web Player opened. Click anywhere on it once, then come back here.');
+  waitForDevice('the Web Player');
+});
+
+// Spotify volume: live while dragging, sent at most every 250ms
+function sendVolume(value) {
+  musicVolumeValue.textContent = `${value}%`;
+  clearTimeout(volumeTimer);
+  volumeTimer = setTimeout(() => {
+    spotify.setVolume(value).catch((e) => setMusicStatus(e.status === 403 ? 'This device doesn\u2019t allow volume control from here.' : e.message, true));
+  }, 250);
+}
+musicVolume.addEventListener('input', () => {
+  volumeDragging = true;
+  sendVolume(Number(musicVolume.value));
+});
+musicVolume.addEventListener('change', () => {
+  setTimeout(() => {
+    volumeDragging = false;
+  }, 1500);
+});
+nowPlayingEl.addEventListener(
+  'wheel',
+  (e) => {
+    if (musicVolume.disabled) return;
+    e.preventDefault();
+    const next = Math.max(0, Math.min(100, Number(musicVolume.value) + (e.deltaY < 0 ? 5 : -5)));
+    musicVolume.value = String(next);
+    volumeDragging = true;
+    sendVolume(next);
+    setTimeout(() => {
+      volumeDragging = false;
+    }, 1500);
+  },
+  { passive: false }
+);
+
+// Spotify search in the sidebar
+let searchTimer = null;
+let searchSeq = 0;
+
+function renderResultGroup(title, items) {
+  if (!items.length) return;
+  const head = document.createElement('div');
+  head.className = 'music-results-head';
+  head.textContent = title;
+  musicResultsEl.appendChild(head);
+  items.forEach((it) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'music-result';
+    btn.title = `Play ${it.name}`;
+    const img = document.createElement('img');
+    img.alt = '';
+    if (it.image) img.src = it.image;
+    const text = document.createElement('span');
+    text.className = 'music-result-text';
+    const name = document.createElement('span');
+    name.className = 'music-result-name';
+    name.textContent = it.name;
+    const sub = document.createElement('span');
+    sub.className = 'music-result-sub';
+    sub.textContent = it.sub;
+    text.append(name, sub);
+    btn.append(img, text);
+    btn.addEventListener('click', async () => {
+      musicResultsEl.querySelectorAll('.music-result').forEach((el) => el.classList.remove('playing', 'failed'));
+      btn.classList.add('loading');
+      setMusicStatus(`Starting "${it.name}"...`);
+      try {
+        const device = await playAndVerify(it.kind, it.uri, it.name, { manual: true });
+        btn.classList.add('playing');
+        setMusicStatus(`Playing "${it.name}"${device ? ` on ${device}` : ''}.`);
+        setTimeout(refreshNowPlaying, 700);
+        setTimeout(refreshDevices, 900);
+      } catch (e) {
+        btn.classList.add('failed');
+        showMusicError(e, () => btn.click());
+      } finally {
+        btn.classList.remove('loading');
+      }
+    });
+    musicResultsEl.appendChild(btn);
+  });
+}
+
+async function runMusicSearch() {
+  const q = musicSearchInput.value.trim();
+  const seq = ++searchSeq;
+  if (q.length < 2 || !spotify.connected) {
+    musicResultsEl.innerHTML = '';
+    return;
+  }
+  try {
+    const { tracks, playlists } = await spotify.search(q);
+    if (seq !== searchSeq) return; // a newer search started
+    musicResultsEl.innerHTML = '';
+    renderResultGroup('Songs', tracks.slice(0, 5));
+    renderResultGroup('Playlists', playlists.slice(0, 4));
+    if (!tracks.length && !playlists.length) musicResultsEl.textContent = 'Nothing found.';
+  } catch (e) {
+    setMusicStatus(e.message, true);
+  }
+}
+
+musicSearchInput.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runMusicSearch, 400);
+});
+musicSearchForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  clearTimeout(searchTimer);
+  runMusicSearch();
+});
+btnMusicPin.addEventListener('click', async () => {
+  try {
+    const st = await spotify.playerState();
+    const uri = st && st.context && st.context.uri;
+    if (!uri) {
+      setMusicStatus('Play a playlist or album in Spotify first, then pin it.', true);
+      return;
+    }
+    const { vibe } = currentVibe();
+    currentSettings = await saveSettings({ musicPins: { ...(currentSettings.musicPins || {}), [vibe]: uri } });
+    await localSet({ [MUSIC_STATE_KEY]: { changeKey: `${vibe}|${currentVibe().time}`, at: Date.now(), uri, manual: true } });
+    setMusicStatus(`Pinned this playlist to the ${VIBES[vibe].label} vibe.`);
+    renderMusicUi();
+  } catch (e) {
+    setMusicStatus(e.message, true);
+  }
+});
+npPlay.addEventListener('click', () => playerAction(() => (lastPlayer && lastPlayer.is_playing ? spotify.pause() : spotify.resume())));
+npNext.addEventListener('click', () => playerAction(() => spotify.next()));
+npPrev.addEventListener('click', () => playerAction(() => spotify.previous()));
+setInterval(refreshNowPlaying, 5000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    refreshNowPlaying();
+    scheduleMusicUpdate();
+  }
+});
+
 transitionSelect.addEventListener('change', async () => {
   currentSettings = await saveSettings({ transition: transitionSelect.value });
   applyDisplaySettings(currentSettings);
@@ -844,10 +1465,12 @@ let lastMinute = -1;
 setInterval(() => {
   if (!currentSettings) return;
   renderClock();
+  updateSongTime();
   if (rotationDue(currentSettings)) rotateNow();
   const now = new Date();
   if (now.getMinutes() === lastMinute) return;
   lastMinute = now.getMinutes();
+  scheduleMusicUpdate();
   if (now.getDay() !== lastDay) {
     lastDay = now.getDay();
     if (currentSettings.dayOverride === 'auto' && !currentSettings.specialId && !currentSettings.worldId && !sessionTheme) {
@@ -863,6 +1486,11 @@ window.addEventListener('resize', () => engine.resize());
   setSidebarOpen(false);
   setLeftSidebarOpen(false);
   currentSettings = await loadSettings();
+  if (currentSettings.transitionV !== 2) {
+    const transition = currentSettings.transition === 'dissolve' ? 'crossfade' : currentSettings.transition;
+    currentSettings = await saveSettings({ transition, transitionV: 2 });
+  }
+  await spotify.init(currentSettings.spotifyClientId);
   applyDisplaySettings(currentSettings);
   if (currentSettings.rotate === 'newtab') {
     sessionTheme = pickRandomScene(currentSettings.rotatePool, resolveTheme(currentSettings)).theme;
@@ -871,6 +1499,7 @@ window.addEventListener('resize', () => engine.resize());
   applySpeed(currentSettings.speed);
   engine.start();
   if (rotationDue(currentSettings)) await rotateNow();
+  refreshNowPlaying();
   await renderSuggestedSites(currentSettings);
   await renderBookmarks();
 

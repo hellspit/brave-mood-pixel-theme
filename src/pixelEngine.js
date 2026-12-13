@@ -1,10 +1,14 @@
 import { MOODS } from './themes.js';
-import { PixelPen, hexToRgb, mixHex, rgba, hash } from './pixelHelpers.js';
+import { PixelPen, hexToRgb, mixHex, rgba, hash, isNightTheme } from './pixelHelpers.js';
 import { CafeSimulation } from './cafeLayouts.js';
 import { renderDisneyInterior, renderStadiumInterior } from './interiors.js';
 import { renderRoomScene, renderCityScene, renderFairExtra } from './roomsAndCities.js';
 
-export const TRANSITION_STYLES = ['dissolve', 'mosaic', 'iris', 'fade'];
+export const TRANSITION_STYLES = ['crossfade', 'dissolve', 'mosaic', 'iris', 'fade'];
+
+// Scenes drawn as interiors: clicks make sparkles/confetti instead of sky/water effects
+const INTERIOR_SCENES = new Set(['cafeInterior', 'roomScene', 'cityScene', 'cafe', 'diner', 'ramen', 'library', 'cinema', 'arcade', 'aquarium']);
+const PARTY_SCENES = new Set(['stadiumInterior', 'fairExtra', 'disneyInterior']);
 
 const BAYER_2X2 = [
   [0, 2],
@@ -35,13 +39,32 @@ export class PixelEngine {
     this.baseH = 216;
 
     // Scene transitions: the last frame of the old scene is kept and blended into the new one
-    this.transitionStyle = 'dissolve';
+    this.transitionStyle = 'crossfade';
     this.transition = null;
     this.hasRendered = false;
     this.prevFrame = document.createElement('canvas');
     this.prevCtx = this.prevFrame.getContext('2d', { willReadFrequently: true });
     this.tmpCanvas = document.createElement('canvas');
     this.tmpCtx = this.tmpCanvas.getContext('2d');
+
+    // Parallax: the buffer is drawn with a hidden margin so layers can shift without showing gaps
+    this.margin = 3;
+    this.parallaxOn = true;
+    this.par = { x: 0, y: 0 };
+    this.pointer = { nx: 0.5, ny: 0.5, active: false };
+
+    // Click effects & cursor lantern (run in real time, unaffected by the speed slider)
+    this.fxParticles = [];
+    this.ripples = [];
+    this.realTime = 0;
+    this.lightOn = true;
+    this.lightLevel = 0;
+    this.isNight = false;
+
+    // Spotify song progress: a pixel walker crossing the bottom of the scene
+    this.musicProgress = null; // () => { fraction, playing } | null
+    this.notes = [];
+    this.noteTimer = 0;
 
     this.resize();
   }
@@ -56,8 +79,11 @@ export class PixelEngine {
 
     const aspect = cw / ch;
     // Internal pixel height (216 default: 384x216 on 16:9 = exact 5x on 1080p)
-    this.H = this.baseH;
-    this.W = Math.max(Math.round(this.H * 0.93), Math.min(Math.round(this.H * 2.6), Math.round(this.H * aspect)));
+    const m = this.margin;
+    const visH = this.baseH;
+    const visW = Math.max(Math.round(visH * 0.93), Math.min(Math.round(visH * 2.6), Math.round(visH * aspect)));
+    this.W = visW + m * 2;
+    this.H = visH + m * 2;
     this.buf.width = this.W;
     this.buf.height = this.H;
     this.bctx.imageSmoothingEnabled = false;
@@ -72,6 +98,7 @@ export class PixelEngine {
     if (changed && this.hasRendered) this.beginTransition();
     this.themeSig = sig;
     this.theme = theme;
+    this.isNight = isNightTheme(theme);
     if (changed) {
       this.skyCacheKey = '';
       this.initParticles();
@@ -91,6 +118,7 @@ export class PixelEngine {
       const speed = this.theme?.speed || (moodMeta ? moodMeta.speed : 1.0);
       const stepDt = dt * speed * this.userSpeed;
       this.time += stepDt;
+      this.updateInteractions(dt);
       if (this.theme?.scene === 'cafeInterior') {
         this.cafeSim.step(stepDt, this.W, this.H, this.theme.cafeStyle);
       }
@@ -101,7 +129,7 @@ export class PixelEngine {
   }
 
   setTransition(style) {
-    this.transitionStyle = TRANSITION_STYLES.includes(style) || style === 'none' || style === 'random' ? style : 'dissolve';
+    this.transitionStyle = TRANSITION_STYLES.includes(style) || style === 'none' || style === 'random' ? style : 'crossfade';
   }
 
   beginTransition() {
@@ -113,7 +141,8 @@ export class PixelEngine {
     this.prevFrame.width = W;
     this.prevFrame.height = H;
     this.prevCtx.drawImage(this.buf, 0, 0);
-    const tr = { style, start: performance.now(), duration: style === 'dissolve' ? 900 : 1100 };
+    const durations = { crossfade: 1400, dissolve: 900 };
+    const tr = { style, start: performance.now(), duration: durations[style] || 1100 };
     if (style === 'dissolve') {
       // One random threshold per 2x2 block, so the scene breaks up in chunky pixels
       const bw = Math.ceil(W / 2);
@@ -139,6 +168,15 @@ export class PixelEngine {
     }
     const ctx = this.bctx;
     const dark = this.theme.palette.ground[this.theme.palette.ground.length - 1];
+
+    if (tr.style === 'crossfade') {
+      // Smooth blend: old frame on top, fading out with an ease-in-out curve
+      const e = p * p * (3 - 2 * p);
+      ctx.globalAlpha = 1 - e;
+      ctx.drawImage(this.prevFrame, 0, 0);
+      ctx.globalAlpha = 1;
+      return;
+    }
 
     if (tr.style === 'dissolve') {
       const img = ctx.getImageData(0, 0, W, H);
@@ -1787,28 +1825,337 @@ export class PixelEngine {
   // Draw the current scene into the low-res buffer (no transition, no upscale)
   renderScene() {
     if (!this.theme) return;
+    // Parallax depth: far layers shift 1px, landscape 2px, foreground 3px (never more than the margin)
+    const far = this.layerOffset(1);
+    const mid = this.layerOffset(2);
+    const near = this.layerOffset(3);
     this.drawSkyCached();
-    this.drawCelestial();
-    this.drawClouds();
-    this.drawBackdrop();
-    this.drawEnvironmentLife('sky');
+    this.withOffset(far, () => this.drawCelestial());
+    this.withOffset(far, () => this.drawClouds());
+    this.withOffset(mid, () => this.drawBackdrop());
+    this.withOffset(far, () => this.drawEnvironmentLife('sky'));
     if (this.theme.sprite !== 'koi') {
-      this.drawSprite();
+      this.withOffset(near, () => this.drawSprite());
       this.drawWaterReflection();
     } else {
       this.drawWaterReflection();
-      this.drawSprite();
+      this.withOffset(near, () => this.drawSprite());
     }
-    this.drawEnvironmentLife('ground');
-    this.drawFx();
+    this.withOffset(mid, () => this.drawEnvironmentLife('ground'));
+    this.withOffset(near, () => this.drawFx());
+    this.drawInteractions();
+    this.drawMusicTrail();
+    this.drawCursorLight();
   }
 
   render() {
     if (!this.theme) return;
     this.renderScene();
     this.applyTransition();
+    const m = this.margin;
     this.ctx.imageSmoothingEnabled = false;
-    this.ctx.drawImage(this.buf, 0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.drawImage(this.buf, m, m, this.W - m * 2, this.H - m * 2, 0, 0, this.canvas.width, this.canvas.height);
     this.hasRendered = true;
+  }
+
+  // ---------- Parallax ----------
+  setParallax(on) {
+    this.parallaxOn = !!on;
+  }
+
+  layerOffset(amount) {
+    const a = Math.min(amount, this.margin);
+    return [Math.round(-this.par.x * a), Math.round(-this.par.y * a * 0.5)];
+  }
+
+  withOffset([dx, dy], fn) {
+    if (!dx && !dy) return fn();
+    this.bctx.save();
+    this.bctx.translate(dx, dy);
+    fn();
+    this.bctx.restore();
+  }
+
+  // ---------- Pointer ----------
+  setPointer(nx, ny, active = true) {
+    this.pointer.nx = Math.min(1, Math.max(0, nx));
+    this.pointer.ny = Math.min(1, Math.max(0, ny));
+    this.pointer.active = active;
+  }
+
+  // Map a point on screen to a pixel in the scene buffer
+  screenToScene(clientX, clientY, viewW, viewH) {
+    const m = this.margin;
+    return {
+      x: m + (clientX / Math.max(1, viewW)) * (this.W - m * 2),
+      y: m + (clientY / Math.max(1, viewH)) * (this.H - m * 2)
+    };
+  }
+
+  setCursorLight(on) {
+    this.lightOn = !!on;
+  }
+
+  // ---------- Click effects ----------
+  interact(x, y) {
+    if (!this.theme) return null;
+    const p = this.theme.palette;
+    const colors = [p.accent, p.accent2, ...(p.particle || [])];
+    const pick = () => colors[Math.floor(Math.random() * colors.length)];
+    const scene = this.theme.scene;
+    const hy = this.horizonY();
+    let kind;
+    if (PARTY_SCENES.has(scene)) kind = 'confetti';
+    else if (INTERIOR_SCENES.has(scene)) kind = 'sparkle';
+    else if (this.theme.water && y > hy) kind = 'ripple';
+    else if (y < hy) kind = this.isNight ? 'firework' : 'birds';
+    else kind = 'sparkle';
+
+    const add = (q) => this.fxParticles.push({ life: 0, g: 0, drag: 0, size: 1, ...q });
+    if (kind === 'ripple') {
+      this.ripples.push({ x, y, t: 0 }, { x, y, t: -0.3 }, { x, y, t: -0.6 });
+    } else if (kind === 'firework') {
+      const main = pick();
+      const n = 32;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + Math.random() * 0.2;
+        const s = 34 + Math.random() * 30;
+        add({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, g: 22, drag: 1.3, max: 0.9 + Math.random() * 0.7, color: Math.random() < 0.6 ? main : pick(), size: Math.random() < 0.25 ? 2 : 1, kind: 'spark' });
+      }
+      add({ x, y, vx: 0, vy: 0, max: 0.18, color: '#ffffff', kind: 'flash' });
+    } else if (kind === 'birds') {
+      const dark = p.ground[p.ground.length - 1];
+      for (let i = 0; i < 6; i++) {
+        const dir = Math.random() < 0.5 ? -1 : 1;
+        add({ x: x + (Math.random() - 0.5) * 18, y: y + (Math.random() - 0.5) * 8, vx: dir * (22 + Math.random() * 26), vy: -(10 + Math.random() * 16), g: -5, max: 3.5, color: dark, kind: 'bird', phase: Math.random() * 6 });
+      }
+    } else if (kind === 'confetti') {
+      for (let i = 0; i < 36; i++) {
+        add({ x, y, vx: (Math.random() - 0.5) * 90, vy: -(30 + Math.random() * 45), g: 70, drag: 0.9, max: 1.4 + Math.random() * 0.6, color: pick(), kind: 'confetti', phase: Math.random() * 6 });
+      }
+    } else {
+      for (let i = 0; i < 18; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const s = 10 + Math.random() * 24;
+        add({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 8, g: -6, drag: 2, max: 0.6 + Math.random() * 0.6, color: pick(), size: Math.random() < 0.3 ? 2 : 1, kind: Math.random() < 0.35 ? 'plus' : 'spark' });
+      }
+    }
+    if (this.fxParticles.length > 500) this.fxParticles.splice(0, this.fxParticles.length - 500);
+    return kind;
+  }
+
+  updateInteractions(dt) {
+    this.realTime += dt;
+    for (const q of this.fxParticles) {
+      q.life += dt;
+      if (q.drag) {
+        const f = Math.exp(-q.drag * dt);
+        q.vx *= f;
+        q.vy *= f;
+      }
+      q.vy += q.g * dt;
+      q.x += q.vx * dt;
+      q.y += q.vy * dt;
+    }
+    if (this.fxParticles.length) this.fxParticles = this.fxParticles.filter((q) => q.life < q.max);
+    for (const r of this.ripples) r.t += dt;
+    if (this.ripples.length) this.ripples = this.ripples.filter((r) => r.t < 1.8);
+
+    // Music notes float up from the walker while a song plays
+    for (const n of this.notes) {
+      n.life += dt;
+      n.y -= 9 * dt;
+      n.x += Math.sin(n.life * 3 + n.phase) * 6 * dt;
+    }
+    if (this.notes.length) this.notes = this.notes.filter((n) => n.life < 2.2);
+
+    // Ease parallax and lantern toward the pointer
+    const k = Math.min(1, dt * 4);
+    const tx = this.parallaxOn && this.pointer.active ? this.pointer.nx * 2 - 1 : 0;
+    const ty = this.parallaxOn && this.pointer.active ? this.pointer.ny * 2 - 1 : 0;
+    this.par.x += (tx - this.par.x) * k;
+    this.par.y += (ty - this.par.y) * k;
+    const lt = this.lightOn && this.pointer.active ? 1 : 0;
+    this.lightLevel += (lt - this.lightLevel) * Math.min(1, dt * 5);
+  }
+
+  drawInteractions() {
+    const pal = this.theme.palette;
+    const ringCol = mixHex((pal.particle && pal.particle[0]) || '#ffffff', '#ffffff', 0.5);
+    for (const r of this.ripples) {
+      if (r.t < 0) continue;
+      const k = r.t / 1.8;
+      const rx = 2 + k * 30;
+      const ry = rx * 0.28;
+      const col = rgba(ringCol, Math.min(1, (1 - k) * 1.1));
+      const steps = Math.max(12, Math.round(rx * 2.4));
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        this.px(r.x + Math.cos(a) * rx, r.y + Math.sin(a) * ry, 1, 1, col);
+      }
+    }
+    for (const q of this.fxParticles) {
+      const fade = 1 - q.life / q.max;
+      const x = Math.round(q.x);
+      const y = Math.round(q.y);
+      if (q.kind === 'bird') {
+        const c = q.color;
+        this.px(x, y, 1, 1, c);
+        if (Math.sin(this.realTime * 14 + q.phase) > 0) {
+          this.px(x - 2, y - 1, 2, 1, c);
+          this.px(x + 1, y - 1, 2, 1, c);
+        } else {
+          this.px(x - 2, y + 1, 1, 1, c);
+          this.px(x - 1, y, 1, 1, c);
+          this.px(x + 1, y, 1, 1, c);
+          this.px(x + 2, y + 1, 1, 1, c);
+        }
+      } else if (q.kind === 'flash') {
+        this.pen.disc(x, y, 1 + 3 * fade, rgba('#ffffff', fade));
+      } else if (q.kind === 'confetti') {
+        const flip = Math.sin(this.realTime * 10 + q.phase) > 0;
+        this.px(x, y, flip ? 2 : 1, flip ? 1 : 2, q.color);
+      } else {
+        if (fade < 0.3 && Math.random() < 0.4) continue; // twinkle out
+        if (q.kind === 'plus') {
+          this.px(x - 1, y, 3, 1, q.color);
+          this.px(x, y - 1, 1, 3, q.color);
+        } else {
+          this.px(x, y, q.size, q.size, q.color);
+        }
+      }
+    }
+  }
+
+  // Draw a small pixel-art map (rows of chars -> colours) with a 1px dark outline
+  drawPixelMap(rows, left, top, colors, outline) {
+    const filled = new Set();
+    rows.forEach((row, ry) => {
+      for (let rx = 0; rx < row.length; rx++) if (colors[row[rx]]) filled.add(`${rx},${ry}`);
+    });
+    const ctx = this.bctx;
+    ctx.fillStyle = outline;
+    filled.forEach((key) => {
+      const [rx, ry] = key.split(',').map(Number);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (!filled.has(`${rx + dx},${ry + dy}`)) ctx.fillRect(Math.round(left + rx + dx), Math.round(top + ry + dy), 1, 1);
+      }
+    });
+    rows.forEach((row, ry) => {
+      for (let rx = 0; rx < row.length; rx++) {
+        const c = colors[row[rx]];
+        if (c) this.px(left + rx, top + ry, 1, 1, c);
+      }
+    });
+  }
+
+  // ---------- Song progress trail ----------
+  setMusicProgress(fn) {
+    this.musicProgress = fn;
+  }
+
+  trailGeometry() {
+    const m = this.margin;
+    return { x0: m + 8, x1: this.W - m - 10, y: this.H - m - 3 };
+  }
+
+  // Fraction 0..1 if a scene point hits the progress trail, otherwise null
+  musicTrailHit(x, y) {
+    const info = this.musicProgress && this.musicProgress();
+    if (!info) return null;
+    const { x0, x1, y: ty } = this.trailGeometry();
+    if (Math.abs(y - ty) > 6 || x < x0 - 3 || x > x1 + 3) return null;
+    return Math.min(1, Math.max(0, (x - x0) / (x1 - x0)));
+  }
+
+  drawMusicTrail() {
+    const info = this.musicProgress && this.musicProgress();
+    if (!info) {
+      this.notes = [];
+      return;
+    }
+    const pal = this.theme.palette;
+    const { x0, x1, y } = this.trailGeometry();
+    const f = Math.min(1, Math.max(0, info.fraction || 0));
+    const hx = Math.round(x0 + (x1 - x0) * f);
+    const dim = rgba(pal.uiText, 0.3);
+    const shadow = rgba('#000000', 0.35);
+
+    // Road ahead: quiet dotted path
+    for (let x = hx + 4; x <= x1; x += 3) {
+      this.px(x, y + 1, 1, 1, shadow);
+      this.px(x, y, 1, 1, dim);
+    }
+    // Road behind: lit path with a shimmer wave running along it
+    for (let x = x0; x < hx - 1; x++) {
+      const wave = Math.sin(x * 0.3 - this.realTime * 5);
+      this.px(x, y + 1, 1, 1, shadow);
+      this.px(x, y, 1, 1, wave > 0.55 ? pal.accent2 : pal.accent);
+      this.px(x, y - 1, 1, 1, rgba(pal.accent, wave > 0.55 ? 0.45 : 0.2));
+      if (wave > 0.92 && info.playing) this.px(x, y - 2, 1, 1, rgba(pal.accent2, 0.7));
+    }
+    // Finish flag at the end of the song
+    this.px(x1 + 2, y - 6, 1, 7, pal.uiText);
+    const flutter = Math.sin(this.realTime * 6) > 0 ? 0 : 1;
+    this.px(x1 + 3, y - 6 + flutter, 3, 2, pal.accent2);
+    this.px(x1 + 3, y - 4 + flutter, 2, 1, pal.accent2);
+
+    // The walker (with headphones): steps while playing, stands still when paused
+    const step = info.playing ? Math.floor(this.realTime / 0.2) % 2 : 0;
+    const by = y - 1 - (info.playing && step ? 1 : 0);
+    const legsA = info.playing && !step ? ['.l.l.', 'l...l'] : ['.l.l.', '.l.l.'];
+    const arms = info.playing ? (step ? ['a...a', '.....'] : ['.....', 'a...a']) : ['.....', 'a...a'];
+    const rows = [
+      '.hhh.',
+      'hsssh',
+      'hsssh',
+      '.sss.',
+      '.bbb.',
+      arms[0].replace(/\./g, (c, i) => (i >= 1 && i <= 3 ? 'b' : '.')),
+      arms[1].replace(/\./g, (c, i) => (i >= 1 && i <= 3 ? 'b' : '.')),
+      legsA[0],
+      legsA[1]
+    ];
+    this.drawPixelMap(rows, hx - 2, by - rows.length + 1, {
+      h: pal.accent,
+      s: pal.uiText,
+      b: pal.accent2,
+      a: pal.uiText,
+      l: pal.uiMuted || pal.uiText
+    }, pal.ground[pal.ground.length - 1]);
+
+    // Floating music notes
+    if (info.playing) {
+      this.noteTimer -= 1 / 60;
+      if (this.noteTimer <= 0) {
+        this.noteTimer = 0.7 + Math.random() * 0.6;
+        this.notes.push({ x: hx + 3, y: by - 12, life: 0, phase: Math.random() * 6, color: Math.random() < 0.5 ? pal.accent : pal.accent2 });
+      }
+    }
+    for (const n of this.notes) {
+      const a = Math.max(0, 1 - n.life / 2.2);
+      const c = rgba(n.color, a);
+      const nx = Math.round(n.x);
+      const ny = Math.round(n.y);
+      this.px(nx, ny, 1, 3, c); // stem
+      this.px(nx - 1, ny + 2, 2, 1, c); // note head
+      this.px(nx + 1, ny, 1, 1, c); // flag
+    }
+  }
+
+  // Warm pixel lantern glow that follows the mouse in night scenes
+  drawCursorLight() {
+    if (!this.isNight || this.lightLevel < 0.02) return;
+    const m = this.margin;
+    const x = m + this.pointer.nx * (this.W - m * 2);
+    const y = m + this.pointer.ny * (this.H - m * 2);
+    const warm = mixHex(this.theme.palette.accent2, '#ffd9a0', 0.5);
+    const flicker = 1 + Math.sin(this.realTime * 9) * 0.03 + Math.sin(this.realTime * 23) * 0.02;
+    const ctx = this.bctx;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const rings = [[30, 0.035], [22, 0.045], [15, 0.06], [9, 0.075], [4, 0.09]];
+    for (const [r, a] of rings) this.pen.disc(x, y, r * flicker, rgba(warm, a * this.lightLevel));
+    ctx.restore();
   }
 }

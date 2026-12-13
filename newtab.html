@@ -63,6 +63,21 @@
     <span>Sidebar</span>
   </button>
 
+  <!-- Spotify now playing (bottom-left) -->
+  <div id="now-playing" class="now-playing" hidden>
+    <canvas id="np-art" width="16" height="16" aria-hidden="true"></canvas>
+    <div class="np-text">
+      <div id="np-title" class="np-title"></div>
+      <div id="np-artist" class="np-artist"></div>
+      <div id="np-time" class="np-time"></div>
+    </div>
+    <div class="np-controls">
+      <button id="np-prev" class="np-btn" type="button" aria-label="Previous track" title="Previous">&#9664;&#9664;</button>
+      <button id="np-play" class="np-btn" type="button" aria-label="Play or pause" title="Play / Pause">&#10074;&#10074;</button>
+      <button id="np-next" class="np-btn" type="button" aria-label="Next track" title="Next">&#9654;&#9654;</button>
+    </div>
+  </div>
+
   <!-- Collapsible Sidebar (closed by default) -->
   <aside id="sidebar" class="sidebar" aria-hidden="true">
     <div class="sidebar-header">
@@ -183,6 +198,7 @@
         <span class="setting-label">Transition</span>
         <select id="transition-select" class="setting-select" aria-label="Scene transition">
           <option value="none">None</option>
+          <option value="crossfade">Smooth crossfade</option>
           <option value="dissolve">Pixel dissolve</option>
           <option value="mosaic">Mosaic</option>
           <option value="iris">Iris</option>
@@ -198,6 +214,86 @@
           <button class="mini-btn" type="button" data-size="288">Fine</button>
         </div>
       </div>
+    </section>
+
+    <!-- Effects & Sound -->
+    <section class="sidebar-section">
+      <div class="section-head">
+        <h2>Effects</h2>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Click effects</span>
+        <button class="mini-btn" type="button" data-toggle="clickFx">On</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Night lantern cursor</span>
+        <button class="mini-btn" type="button" data-toggle="cursorLight">On</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Parallax depth</span>
+        <button class="mini-btn" type="button" data-toggle="parallax">On</button>
+      </div>
+    </section>
+
+    <!-- Music: Spotify auto-music -->
+    <section class="sidebar-section">
+      <div class="section-head">
+        <h2>Music &middot; Spotify</h2>
+        <button id="btn-spotify-connect" class="mini-btn accent" type="button">Connect</button>
+      </div>
+      <div id="spotify-setup" class="spotify-setup">
+        <ol class="setup-steps">
+          <li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and create an app (tick <b>Web API</b>).</li>
+          <li>Add this Redirect URI:
+            <div class="redirect-row"><code id="spotify-redirect">Load as an extension to see it</code><button id="btn-copy-redirect" class="mini-btn" type="button">Copy</button></div>
+          </li>
+          <li>Paste the app's Client ID here, then click <b>Connect</b>.</li>
+        </ol>
+        <input id="spotify-client-id" class="world-search" type="text" placeholder="Spotify Client ID" spellcheck="false" autocomplete="off" />
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Auto music</span>
+        <button class="mini-btn" type="button" data-toggle="music">Off</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Change music</span>
+        <select id="music-switch" class="setting-select" aria-label="When to change music">
+          <option value="vibe">When vibe or time changes</option>
+          <option value="time">Only when time of day changes</option>
+          <option value="manual">Only when I ask</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Vibe now</span>
+        <span id="music-vibe" class="setting-value">&mdash;</span>
+      </div>
+      <div class="setting-row music-actions">
+        <button id="btn-music-now" class="mini-btn" type="button" title="Play music for this scene now">Play for this scene</button>
+        <button id="btn-music-pin" class="mini-btn" type="button" title="Always use the playlist that's playing now for this vibe">Pin current playlist</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Play on</span>
+        <select id="music-device" class="setting-select device-select" aria-label="Spotify device to play on">
+          <option value="">Looking for devices...</option>
+        </select>
+        <button id="btn-device-refresh" class="mini-btn" type="button" title="Refresh device list">&#8635;</button>
+      </div>
+      <div id="no-device-help" class="no-device-help" hidden>
+        <span>Spotify isn't ready as a player yet. Music plays through the Spotify app.</span>
+        <a id="btn-open-app" class="mini-btn accent" href="spotify:">Open Spotify app</a>
+        <button id="btn-open-webplayer" class="mini-btn" type="button">Use Web Player instead</button>
+        <span id="device-wait" class="device-wait"></span>
+      </div>
+      <div id="music-status" class="music-status" aria-live="polite"></div>
+      <div class="setting-row">
+        <span class="setting-label">Volume</span>
+        <input id="music-volume" class="speed-slider volume-slider" type="range" min="0" max="100" step="1" value="50" aria-label="Spotify volume" />
+        <span id="music-volume-value" class="setting-value volume-value">&mdash;</span>
+      </div>
+      <form id="music-search-form" class="music-search" autocomplete="off">
+        <input id="music-search" class="world-search" type="text" placeholder="Search Spotify songs or playlists..." spellcheck="false" />
+      </form>
+      <div id="music-results" class="music-results"></div>
     </section>
 
     <!-- All 50 Animations Browser -->

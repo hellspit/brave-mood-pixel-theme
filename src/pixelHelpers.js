@@ -225,3 +225,15 @@ export class PixelPen {
     if (hat) this.px(px0 - 3, hy - 2, 7, 2, hat);
   }
 }
+
+export function luminance(hex) {
+  const [r, g, b] = hexToRgb(hex);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+// A scene counts as "night" when the top of its sky is dark
+export function isNightTheme(theme) {
+  const sky = theme?.palette?.sky;
+  if (!sky || sky.length < 2) return false;
+  return (luminance(sky[0]) + luminance(sky[1])) / 2 < 0.2;
+}

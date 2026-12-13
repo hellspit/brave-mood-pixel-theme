@@ -12,7 +12,17 @@ export const DEFAULT_SETTINGS = {
   rotatePool: 'all',   // rotate from: 'all' | 'animations' (100) | 'worlds' (160)
   rotateAt: 0,         // timestamp of the last minute/hourly/daily rotation
   pixelSize: 216,      // internal pixel height: 162 chunky, 216 normal, 288 fine
-  transition: 'dissolve' // scene change: 'none' | 'dissolve' | 'mosaic' | 'iris' | 'fade' | 'random'
+  transition: 'crossfade', // scene change: 'none' | 'crossfade' | 'dissolve' | 'mosaic' | 'iris' | 'fade' | 'random'
+  clickFx: true,       // click the scene for fireworks / ripples / birds / sparkles
+  cursorLight: true,   // pixel lantern follows the mouse in night scenes
+  parallax: true,      // layers shift slightly with the mouse
+  sound: false,        // procedural ambient sound (off by default)
+  volume: 0.5,         // ambient sound volume 0..1
+  music: false,        // Spotify auto-music for the scene & time of day
+  musicSwitch: 'vibe', // when to change music: 'vibe' | 'time' | 'manual'
+  musicPins: {},       // vibe -> Spotify playlist/album URI chosen by the user
+  musicDevice: '',     // preferred Spotify device id ('' = whichever is active)
+  spotifyClientId: ''  // the user's own Spotify developer app Client ID
 };
 
 const STORAGE_KEY = 'moodPixelThemeSettings';
