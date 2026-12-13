@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mood & Day Pixel Theme</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup-wrap">
+    <div class="preview-box">
+      <canvas id="popup-canvas"></canvas>
+      <div class="preview-overlay">
+        <span id="pop-num" class="badge-num">#001/100</span>
+        <div class="preview-titles">
+          <div id="pop-name" class="preview-name">Flamingo Mirror Lake</div>
+          <div id="pop-sub" class="preview-sub">Sunday · Calm</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-bar">
+      <button id="tab-mood" class="tab-btn active" type="button">Mood &amp; Day (100)</button>
+      <button id="tab-worlds" class="tab-btn" type="button">Places &amp; Worlds (160)</button>
+    </div>
+
+    <!-- Section 1: Original 50 Mood & Day -->
+    <div id="panel-mood" class="tab-panel">
+      <div class="section">
+        <div class="sec-head">
+          <span>Mood</span>
+          <div class="actions">
+            <button id="pop-50" class="mini-btn" type="button">#50</button>
+            <button id="pop-rand" class="mini-btn" type="button">Shuffle</button>
+          </div>
+        </div>
+        <div id="pop-moods" class="mood-grid"></div>
+      </div>
+
+      <div class="section">
+        <div class="sec-head">
+          <span>Day</span>
+          <button id="pop-auto" class="mini-btn" type="button">Auto Today</button>
+        </div>
+        <div id="pop-days" class="day-grid"></div>
+      </div>
+    </div>
+
+    <!-- Animation Speed (applies to Mood & Day and Places & Worlds) -->
+    <div class="section">
+      <div class="sec-head">
+        <span>Speed <span id="pop-speed-value" class="speed-value">1x</span></span>
+        <button id="pop-speed-reset" class="mini-btn" type="button">Reset</button>
+      </div>
+      <input id="pop-speed-slider" class="speed-slider" type="range" min="0" max="3" step="0.25" value="1" aria-label="Animation speed" />
+    </div>
+
+    <!-- Section 2: Separate 100 Places & Worlds -->
+    <div id="panel-worlds" class="tab-panel hidden">
+      <div class="section">
+        <div class="sec-head">
+          <span>Places &amp; Worlds</span>
+          <button id="pop-world-rand" class="mini-btn" type="button">Shuffle 160</button>
+        </div>
+        <div id="pop-world-cats" class="world-cats"></div>
+        <input id="pop-world-search" class="world-search" type="text" placeholder="Filter (cafe, disney, fair...)" />
+        <div id="pop-worlds-list" class="worlds-list"></div>
+      </div>
+    </div>
+
+    <div class="footer-note">
+      Changes sync live to your Brave New Tab canvas.
+    </div>
+  </div>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

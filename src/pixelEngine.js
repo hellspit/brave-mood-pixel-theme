@@ -1,0 +1,1814 @@
+import { MOODS } from './themes.js';
+import { PixelPen, hexToRgb, mixHex, rgba, hash } from './pixelHelpers.js';
+import { CafeSimulation } from './cafeLayouts.js';
+import { renderDisneyInterior, renderStadiumInterior } from './interiors.js';
+import { renderRoomScene, renderCityScene, renderFairExtra } from './roomsAndCities.js';
+
+export const TRANSITION_STYLES = ['dissolve', 'mosaic', 'iris', 'fade'];
+
+const BAYER_2X2 = [
+  [0, 2],
+  [3, 1]
+];
+
+export class PixelEngine {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.buf = document.createElement('canvas');
+    // willReadFrequently: water reflections and the dissolve transition read pixels back every frame
+    this.bctx = this.buf.getContext('2d', { alpha: false, willReadFrequently: true });
+    this.pen = new PixelPen(this.bctx);
+    this.skyCanvas = document.createElement('canvas');
+    this.skyCtx = this.skyCanvas.getContext('2d', { alpha: false });
+    this.cafeSim = new CafeSimulation();
+
+    this.theme = null;
+    this.W = 384;
+    this.H = 216;
+    this.time = 0;
+    this.lastTs = 0;
+    this.rafId = null;
+    this.userSpeed = 1;
+    this.particles = [];
+    this.skyCacheKey = '';
+    this.baseH = 216;
+
+    // Scene transitions: the last frame of the old scene is kept and blended into the new one
+    this.transitionStyle = 'dissolve';
+    this.transition = null;
+    this.hasRendered = false;
+    this.prevFrame = document.createElement('canvas');
+    this.prevCtx = this.prevFrame.getContext('2d', { willReadFrequently: true });
+    this.tmpCanvas = document.createElement('canvas');
+    this.tmpCtx = this.tmpCanvas.getContext('2d');
+
+    this.resize();
+  }
+
+  resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.max(1, window.innerWidth);
+    const ch = Math.max(1, window.innerHeight);
+    this.canvas.width = Math.floor(cw * dpr);
+    this.canvas.height = Math.floor(ch * dpr);
+    this.ctx.imageSmoothingEnabled = false;
+
+    const aspect = cw / ch;
+    // Internal pixel height (216 default: 384x216 on 16:9 = exact 5x on 1080p)
+    this.H = this.baseH;
+    this.W = Math.max(Math.round(this.H * 0.93), Math.min(Math.round(this.H * 2.6), Math.round(this.H * aspect)));
+    this.buf.width = this.W;
+    this.buf.height = this.H;
+    this.bctx.imageSmoothingEnabled = false;
+    this.skyCacheKey = '';
+    this.cafeSim.reset(this.W, this.H, this.theme?.cafeStyle);
+    this.initParticles();
+  }
+
+  setTheme(theme) {
+    const sig = theme.worldIndex ? `w${theme.worldIndex}` : `e${theme.id}`;
+    const changed = this.themeSig !== sig;
+    if (changed && this.hasRendered) this.beginTransition();
+    this.themeSig = sig;
+    this.theme = theme;
+    if (changed) {
+      this.skyCacheKey = '';
+      this.initParticles();
+      if (theme.scene === 'cafeInterior') {
+        this.cafeSim.reset(this.W, this.H, theme.cafeStyle);
+      }
+    }
+  }
+
+  start() {
+    if (this.rafId) return;
+    this.lastTs = performance.now();
+    const tick = (ts) => {
+      const dt = Math.min(0.05, (ts - this.lastTs) / 1000);
+      this.lastTs = ts;
+      const moodMeta = MOODS.find((m) => m.id === this.theme?.mood);
+      const speed = this.theme?.speed || (moodMeta ? moodMeta.speed : 1.0);
+      const stepDt = dt * speed * this.userSpeed;
+      this.time += stepDt;
+      if (this.theme?.scene === 'cafeInterior') {
+        this.cafeSim.step(stepDt, this.W, this.H, this.theme.cafeStyle);
+      }
+      this.render();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  setTransition(style) {
+    this.transitionStyle = TRANSITION_STYLES.includes(style) || style === 'none' || style === 'random' ? style : 'dissolve';
+  }
+
+  beginTransition() {
+    let style = this.transitionStyle;
+    if (style === 'none') return;
+    if (style === 'random') style = TRANSITION_STYLES[Math.floor(Math.random() * TRANSITION_STYLES.length)];
+    const W = this.W;
+    const H = this.H;
+    this.prevFrame.width = W;
+    this.prevFrame.height = H;
+    this.prevCtx.drawImage(this.buf, 0, 0);
+    const tr = { style, start: performance.now(), duration: style === 'dissolve' ? 900 : 1100 };
+    if (style === 'dissolve') {
+      // One random threshold per 2x2 block, so the scene breaks up in chunky pixels
+      const bw = Math.ceil(W / 2);
+      const bh = Math.ceil(H / 2);
+      const noise = new Float32Array(bw * bh);
+      for (let i = 0; i < noise.length; i++) noise[i] = Math.random();
+      tr.noise = noise;
+      tr.bw = bw;
+      tr.oldPixels = this.prevCtx.getImageData(0, 0, W, H).data;
+    }
+    this.transition = tr;
+  }
+
+  applyTransition() {
+    const tr = this.transition;
+    if (!tr) return;
+    const W = this.W;
+    const H = this.H;
+    const p = (performance.now() - tr.start) / tr.duration;
+    if (p >= 1 || this.prevFrame.width !== W || this.prevFrame.height !== H) {
+      this.transition = null;
+      return;
+    }
+    const ctx = this.bctx;
+    const dark = this.theme.palette.ground[this.theme.palette.ground.length - 1];
+
+    if (tr.style === 'dissolve') {
+      const img = ctx.getImageData(0, 0, W, H);
+      const d = img.data;
+      const old = tr.oldPixels;
+      for (let y = 0; y < H; y++) {
+        const row = (y >> 1) * tr.bw;
+        for (let x = 0; x < W; x++) {
+          if (tr.noise[row + (x >> 1)] > p) {
+            const o = (y * W + x) * 4;
+            d[o] = old[o];
+            d[o + 1] = old[o + 1];
+            d[o + 2] = old[o + 2];
+          }
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      return;
+    }
+
+    const firstHalf = p < 0.5;
+    const q = firstHalf ? p / 0.5 : (1 - p) / 0.5; // 0 -> 1 -> 0 across the transition
+
+    if (tr.style === 'mosaic') {
+      // Old scene breaks into big blocks, then the new scene sharpens out of them
+      const block = Math.max(1, Math.round(1 + q * 7)); // up to 8px blocks
+      if (block === 1 && !firstHalf) return;
+      const src = firstHalf ? this.prevFrame : this.buf;
+      const sw = Math.max(1, Math.ceil(W / block));
+      const sh = Math.max(1, Math.ceil(H / block));
+      this.tmpCanvas.width = sw;
+      this.tmpCanvas.height = sh;
+      this.tmpCtx.imageSmoothingEnabled = false;
+      this.tmpCtx.drawImage(src, 0, 0, sw, sh);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.tmpCanvas, 0, 0, sw, sh, 0, 0, sw * block, sh * block);
+      return;
+    }
+
+    if (tr.style === 'iris') {
+      // Blocky circle closes on the old scene, then opens on the new one
+      const shown = firstHalf ? this.prevFrame : this.buf;
+      this.tmpCanvas.width = W;
+      this.tmpCanvas.height = H;
+      this.tmpCtx.drawImage(shown, 0, 0);
+      const r = (1 - q) * Math.hypot(W / 2, H / 2);
+      const cx = W / 2;
+      const cy = H / 2;
+      ctx.fillStyle = dark;
+      ctx.fillRect(0, 0, W, H);
+      for (let y = 0; y < H; y += 2) {
+        const dy = y + 1 - cy;
+        if (Math.abs(dy) >= r) continue;
+        const half = Math.floor(Math.sqrt(r * r - dy * dy) / 2) * 2;
+        const x0 = Math.max(0, Math.round(cx - half));
+        const x1 = Math.min(W, Math.round(cx + half));
+        if (x1 > x0) ctx.drawImage(this.tmpCanvas, x0, y, x1 - x0, 2, x0, y, x1 - x0, 2);
+      }
+      return;
+    }
+
+    if (tr.style === 'fade') {
+      // Retro stepped fade through the scene's darkest colour (6 visible steps)
+      if (firstHalf) ctx.drawImage(this.prevFrame, 0, 0);
+      const level = Math.round(q * 5) / 5;
+      if (level > 0) {
+        ctx.globalAlpha = level;
+        ctx.fillStyle = dark;
+        ctx.fillRect(0, 0, W, H);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+
+  setResolution(height) {
+    const n = Number(height);
+    const next = Number.isFinite(n) ? Math.min(360, Math.max(120, Math.round(n))) : 216;
+    if (next === this.baseH) return;
+    this.baseH = next;
+    this.resize();
+  }
+
+  setUserSpeed(value) {
+    const n = Number(value);
+    this.userSpeed = Number.isFinite(n) ? Math.min(3, Math.max(0, n)) : 1;
+  }
+
+  stop() {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  initParticles() {
+    this.particles = [];
+    for (let i = 0; i < 72; i++) {
+      this.particles.push({
+        x: Math.random() * this.W,
+        y: Math.random() * this.H,
+        depth: i < 36 ? 0.55 : 1.0,
+        size: i < 48 ? 1 : 2,
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.75 + Math.random() * 0.65
+      });
+    }
+  }
+
+  px(x, y, w, h, color) {
+    this.pen.px(x, y, w, h, color);
+  }
+
+  horizonY() {
+    return this.theme.water ? Math.floor(this.H * 0.66) : Math.floor(this.H * 0.78);
+  }
+
+  drawSkyCached() {
+    const sig = this.theme.worldIndex ? `w${this.theme.worldIndex}` : `e${this.theme.id}`;
+    const key = `${sig}_${this.theme.palette.sky[0]}_${this.W}_${this.H}`;
+    if (this.skyCacheKey === key) {
+      this.bctx.drawImage(this.skyCanvas, 0, 0);
+      return;
+    }
+
+    this.skyCanvas.width = this.W;
+    this.skyCanvas.height = this.H;
+    const img = this.skyCtx.createImageData(this.W, this.H);
+    const stops = this.theme.palette.sky;
+    const horizon = this.horizonY();
+    const numSegs = stops.length - 1;
+
+    const bandCount = 18;
+    const bands = [];
+    for (let b = 0; b <= bandCount; b++) {
+      const t = (b / bandCount) * numSegs;
+      const idx = Math.min(numSegs - 1, Math.floor(t));
+      bands.push(hexToRgb(mixHex(stops[idx], stops[idx + 1], t - idx)));
+    }
+
+    for (let y = 0; y < this.H; y++) {
+      const t = Math.min(1, y / Math.max(1, horizon));
+      const scaled = t * (bandCount - 1);
+      const bi = Math.min(bandCount - 2, Math.floor(scaled));
+      const frac = scaled - bi;
+      const c1 = bands[bi];
+      const c2 = bands[bi + 1];
+      for (let x = 0; x < this.W; x++) {
+        const thresh = (BAYER_2X2[y & 1][x & 1] + 0.5) / 4;
+        const pick = frac > thresh ? c2 : c1;
+        const off = (y * this.W + x) * 4;
+        img.data[off] = pick[0];
+        img.data[off + 1] = pick[1];
+        img.data[off + 2] = pick[2];
+        img.data[off + 3] = 255;
+      }
+    }
+    this.skyCtx.putImageData(img, 0, 0);
+
+    const glowCol = stops[stops.length - 1];
+    this.skyCtx.fillStyle = rgba(glowCol, 0.25);
+    this.skyCtx.fillRect(0, horizon - 14, this.W, 14);
+    this.skyCacheKey = key;
+    this.bctx.drawImage(this.skyCanvas, 0, 0);
+  }
+
+  drawCelestial() {
+    if (this.theme.scene === 'cafeInterior' || this.theme.scene === 'roomScene' || this.theme.scene === 'fairExtra') return;
+    const { celestial, palette } = this.theme;
+    if (!celestial || celestial === 'none') return;
+
+    const hy = this.horizonY();
+    const cx = Math.floor(this.W * 0.74);
+    const cy = Math.floor(hy * 0.32);
+
+    if (celestial === 'sun') {
+      this.pen.glow(cx, cy, 42, palette.accent2, 0.28);
+      this.pen.glow(cx, cy, 26, palette.accent, 0.35);
+      this.pen.disc(cx, cy, 15, mixHex(palette.accent2, '#ffffff', 0.2));
+      this.pen.disc(cx, cy, 11, mixHex(palette.accent, '#ffffff', 0.42));
+      this.pen.disc(cx - 2, cy - 2, 7, '#fff9e6');
+    } else if (celestial === 'moon') {
+      this.pen.glow(cx, cy, 38, '#dbeafe', 0.22);
+      this.pen.disc(cx, cy, 13, '#f1f5f9');
+      this.pen.disc(cx - 3, cy - 2, 3, '#cbd5e1');
+      this.pen.disc(cx + 4, cy + 3, 2, '#cbd5e1');
+      this.pen.disc(cx + 1, cy - 5, 2, '#cbd5e1');
+    } else if (celestial === 'crescent') {
+      this.pen.glow(cx, cy, 32, '#fef3c7', 0.22);
+      this.pen.disc(cx, cy, 12, '#fef9c3');
+      this.pen.disc(cx + 5, cy - 2, 10, mixHex(palette.sky[0], palette.sky[1], 0.5));
+    } else if (celestial === 'eclipse') {
+      this.pen.glow(cx, cy, 40, palette.accent, 0.38);
+      this.pen.disc(cx, cy, 15, palette.accent);
+      this.pen.disc(cx, cy, 13, '#06040d');
+      this.px(cx - 22, cy, 44, 1, rgba('#ffffff', 0.25));
+    } else if (celestial === 'planet') {
+      this.pen.glow(cx, cy, 36, palette.accent2, 0.25);
+      this.pen.disc(cx, cy, 12, palette.accent2);
+      this.pen.disc(cx - 2, cy - 2, 8, mixHex(palette.accent2, '#ffffff', 0.22));
+      for (let dx = -22; dx <= 22; dx++) {
+        const ry = Math.round(dx * 0.25);
+        if (Math.abs(dx) > 9 || ry > 2) {
+          this.px(cx + dx, cy + ry, 2, 1, palette.accent);
+        }
+      }
+    } else if (celestial === 'doubleMoon') {
+      this.pen.glow(cx - 14, cy - 4, 26, '#f8edeb', 0.2);
+      this.pen.disc(cx - 14, cy - 4, 9, '#f8edeb');
+      this.pen.glow(cx + 16, cy + 10, 16, palette.accent, 0.22);
+      this.pen.disc(cx + 16, cy + 10, 5, palette.accent);
+    } else if (celestial === 'pixelStar') {
+      const pulse = Math.sin(this.time * 3) * 2;
+      this.pen.glow(cx, cy, 28 + pulse, palette.accent, 0.3);
+      this.px(cx - 1, cy - 10 - pulse, 2, 20 + pulse * 2, palette.accent);
+      this.px(cx - 10 - pulse, cy - 1, 20 + pulse * 2, 2, palette.accent);
+      this.pen.disc(cx, cy, 4, '#ffffff');
+    }
+  }
+
+  drawClouds() {
+    const skip = ['space', 'aquarium', 'library', 'greenhouse', 'cafeInterior', 'stadiumInterior', 'roomScene', 'fairExtra'];
+    if (skip.includes(this.theme.scene)) return;
+
+    const hy = this.horizonY();
+    const skyLow = this.theme.palette.sky[this.theme.palette.sky.length - 1];
+    const skyTop = this.theme.palette.sky[0];
+    const litCol = mixHex(skyLow, '#ffffff', 0.32);
+    const bodyCol = mixHex(skyLow, this.theme.palette.sky[2], 0.45);
+    const shadeCol = mixHex(skyTop, this.theme.palette.sky[1], 0.5);
+
+    for (let i = 0; i < 6; i++) {
+      const layer = i % 2;
+      const speed = layer === 0 ? 1.8 : 3.5;
+      const span = 28 + (i % 3) * 14;
+      const cx = ((this.time * speed + i * 78) % (this.W + 80)) - 40;
+      const cy = Math.floor(hy * (0.18 + (i % 3) * 0.14));
+      this.pen.drawCloud(cx, cy, span, litCol, bodyCol, shadeCol, layer === 0 ? 0.36 : 0.54);
+    }
+  }
+
+  drawFarHills(hy, horizonCol, groundFar) {
+    const farMix = mixHex(horizonCol, groundFar, 0.42);
+    for (let x = 0; x < this.W; x++) {
+      const h = Math.floor(14 + Math.sin(x * 0.025) * 8 + Math.cos(x * 0.06) * 4);
+      this.px(x, hy - h, 1, h, farMix);
+    }
+  }
+
+  drawForegroundFraming(hy, darkCol, accentCol) {
+    for (let x = 0; x < this.W; x += 3) {
+      const gh = 3 + Math.floor(hash(x * 1.7) * 6);
+      const sway = Math.round(Math.sin(this.time * 2.1 + x * 0.16));
+      this.px(x + sway, this.H - gh, 1, gh, darkCol);
+      if (hash(x * 4.3) > 0.87) {
+        this.px(x + sway, this.H - gh - 1, 1, 2, accentCol);
+      }
+    }
+  }
+
+  drawBackdrop() {
+    const { scene, palette } = this.theme;
+    const W = this.W;
+    const H = this.H;
+    const cx = Math.floor(W / 2);
+    const hy = this.horizonY();
+    const [gFar, gMid, gNear] = palette.ground;
+    const horizonSky = palette.sky[palette.sky.length - 1];
+    const farHaze = mixHex(horizonSky, gFar, 0.42);
+    const t = this.time;
+
+    // Dedicated living interior & landmark engines
+    if (scene === 'cafeInterior') {
+      this.cafeSim.render(this.pen, this.theme, W, H, t);
+      return;
+    }
+    if (scene === 'disneyInterior') {
+      renderDisneyInterior(this.pen, this.theme, W, H, t);
+      return;
+    }
+    if (scene === 'stadiumInterior') {
+      renderStadiumInterior(this.pen, this.theme, W, H, t);
+      return;
+    }
+    if (scene === 'roomScene') {
+      renderRoomScene(this.pen, this.theme, W, H, t);
+      return;
+    }
+    if (scene === 'cityScene') {
+      renderCityScene(this.pen, this.theme, W, H, t);
+      return;
+    }
+    if (scene === 'fairExtra') {
+      renderFairExtra(this.pen, this.theme, W, H, t);
+      return;
+    }
+
+    switch (scene) {
+      case 'ocean': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        // Distant headland + reeds along left shoreline for depth framing
+        this.px(0, hy - 4, Math.floor(W * 0.2), 4, farHaze);
+        this.px(Math.floor(W * 0.76), hy - 7, Math.floor(W * 0.24), 7, gFar);
+        this.pen.bevelBox(Math.floor(W * 0.83), hy - 14, 24, 7, gMid, mixHex(gMid, '#ffffff', 0.12), gNear);
+        // Shoreline reeds
+        for (let r = 0; r < 8; r++) {
+          const rx = 8 + r * 5;
+          const sway = Math.round(Math.sin(t * 2 + r));
+          this.px(rx + sway, hy - 10 - (r % 3) * 3, 1, 10 + (r % 3) * 3, gNear);
+        }
+        break;
+      }
+      case 'mountains': {
+        for (let x = 0; x < W; x++) {
+          const h1 = Math.floor(46 + Math.sin(x * 0.02) * 22 + Math.cos(x * 0.05) * 11);
+          this.px(x, hy - h1, 1, h1 + 6, farHaze);
+          if (h1 > 62) this.px(x, hy - h1, 1, 2, mixHex(palette.accent, '#ffffff', 0.45));
+        }
+        for (let x = 0; x < W; x++) {
+          const h2 = Math.floor(28 + Math.sin(x * 0.032 + 1.8) * 14 + Math.cos(x * 0.075) * 7);
+          this.px(x, hy - h2, 1, h2 + 8, gFar);
+          this.px(x, hy - h2, 1, 2, mixHex(gFar, palette.accent, 0.25));
+        }
+        for (let x = 0; x < W; x++) {
+          const h3 = Math.floor(13 + Math.sin(x * 0.045 + 4) * 7);
+          this.px(x, hy - h3, 1, h3 + 10, gMid);
+        }
+        // Wooden lookout cabin / pine trees in foreground valley
+        this.pen.drawTree(cx - 110, hy, 34, gMid, mixHex(gMid, palette.accent, 0.25), gNear, '#2b1b14');
+        this.pen.drawTree(cx + 115, hy, 28, gMid, mixHex(gMid, palette.accent, 0.25), gNear, '#2b1b14');
+        this.px(0, hy, W, H - hy, gNear);
+        this.drawForegroundFraming(hy, mixHex(gNear, '#000000', 0.4), palette.accent);
+        break;
+      }
+      case 'city': {
+        // Far atmospheric towers
+        for (let i = 0; i < 18; i++) {
+          const bx = i * Math.floor(W / 16);
+          const bw = 18 + Math.floor(hash(i * 2.3) * 14);
+          const bh = 32 + Math.floor(hash(i * 6.7) * 52);
+          this.px(bx, hy - bh, bw - 2, bh, farHaze);
+        }
+        // Midground shaded skyscrapers with rooftop tanks, antennas & warm lit windows
+        let x = 0;
+        let idx = 0;
+        while (x < W) {
+          const bw = 16 + Math.floor(hash(idx * 3.1) * 16);
+          const bh = 32 + Math.floor(hash(idx * 7.7) * 72);
+          const bCol = idx % 2 === 0 ? gFar : gMid;
+          this.pen.bevelBox(x, hy - bh, bw - 2, bh + 4, bCol, mixHex(bCol, palette.accent, 0.22), gNear, '#07080f');
+          if (bh > 68) {
+            const sx = x + Math.floor(bw / 2);
+            this.px(sx, hy - bh - 10, 1, 10, gNear);
+            if (Math.sin(t * 3 + idx) > 0) {
+              this.pen.glow(sx, hy - bh - 10, 5, palette.accent2, 0.35);
+              this.px(sx, hy - bh - 11, 2, 2, palette.accent2);
+            }
+          }
+          for (let wy = hy - bh + 5; wy < hy - 5; wy += 5) {
+            for (let wx = x + 3; wx < x + bw - 5; wx += 4) {
+              const r = hash(wx * 13 + wy * 7);
+              if (r > 0.44) {
+                this.px(wx, wy, 2, 3, r > 0.88 ? palette.accent2 : palette.accent);
+              }
+            }
+          }
+          x += bw;
+          idx++;
+        }
+        this.px(0, hy, W, H - hy, gNear);
+        // Streetlights along foreground boulevard
+        for (let lx = 26; lx < W; lx += 64) {
+          this.px(lx, hy - 14, 2, 14, '#090910');
+          this.pen.glow(lx + 1, hy - 15, 8, palette.accent, 0.25);
+          this.px(lx - 1, hy - 16, 4, 2, palette.accent);
+        }
+        break;
+      }
+      case 'forest': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        // Layered pine silhouettes + proportional hero oak/pine trees
+        [
+          { step: 14, hBase: 32, col: farHaze },
+          { step: 18, hBase: 40, col: gFar },
+          { step: 24, hBase: 46, col: gMid }
+        ].forEach((layer, li) => {
+          for (let x = -8; x < W + 8; x += layer.step) {
+            const th = layer.hBase + Math.floor(hash(x * 1.9 + li * 30) * 20);
+            const tx = x + li * 6;
+            for (let row = 0; row < th; row++) {
+              const tier = (row % 9) * 0.4;
+              const span = Math.max(1, Math.floor((row / th) * 12 + tier));
+              this.px(tx - Math.floor(span / 2), hy - th + row, span, 1, layer.col);
+            }
+          }
+        });
+        this.pen.drawTree(cx - 95, hy, 42, gMid, mixHex(gMid, palette.accent, 0.28), gNear, '#2b1b14');
+        this.pen.drawTree(cx + 100, hy, 46, gMid, mixHex(gMid, palette.accent, 0.28), gNear, '#2b1b14');
+        this.px(0, hy, W, H - hy, gNear);
+        this.drawForegroundFraming(hy, mixHex(gNear, '#000000', 0.4), palette.accent2);
+        break;
+      }
+      case 'sakura': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        for (let x = 0; x < W; x++) {
+          const hill = Math.floor(11 + Math.sin(x * 0.025) * 7);
+          this.px(x, hy - hill, 1, hill + 4, gFar);
+        }
+        // Detailed Torii gate centered-left
+        const gx = cx - 96;
+        this.pen.bevelBox(gx, hy - 38, 4, 38, palette.accent2, '#ffffff', '#7f1d1d', '#090910');
+        this.pen.bevelBox(gx + 28, hy - 38, 4, 38, palette.accent2, '#ffffff', '#7f1d1d', '#090910');
+        this.pen.bevelBox(gx - 7, hy - 42, 46, 4, palette.accent2, '#ffffff', '#7f1d1d', '#090910');
+        this.pen.bevelBox(gx - 4, hy - 32, 40, 3, palette.accent2, null, '#7f1d1d');
+        // Hero shaded Sakura tree centered-right
+        this.pen.drawTree(
+          cx + 90, hy, 56,
+          palette.accent,
+          mixHex(palette.accent, '#ffffff', 0.35),
+          mixHex(palette.accent, gNear, 0.45),
+          '#3b2318'
+        );
+        this.px(0, hy, W, H - hy, gNear);
+        break;
+      }
+      case 'desert': {
+        [cx - 108, cx + 82].forEach((mx, i) => {
+          const mw = 48 + i * 18;
+          const mh = 28 + i * 8;
+          this.px(mx - mw / 2, hy - mh, mw, mh, farHaze);
+          this.px(mx - mw / 2 - 7, hy - mh + 10, mw + 14, mh - 10, farHaze);
+        });
+        for (let x = 0; x < W; x++) {
+          const d1 = Math.floor(20 + Math.sin(x * 0.02) * 11);
+          const d2 = Math.floor(11 + Math.sin(x * 0.032 + 1.8) * 7);
+          this.px(x, hy - d1, 1, d1 + 6, gFar);
+          this.px(x, hy - d1, 1, 2, mixHex(gFar, palette.accent, 0.35));
+          this.px(x, hy - d2, 1, d2 + 8, gMid);
+        }
+        [cx - 118, cx + 22, cx + 124].forEach((sx, idx) => {
+          const ch = 20 + idx * 4;
+          this.pen.bevelBox(sx, hy - ch, 4, ch, gNear, mixHex(gNear, palette.accent, 0.25), '#07070c');
+          this.px(sx - 5, hy - ch + 6, 5, 3, gNear);
+          this.px(sx - 5, hy - ch + 2, 3, 6, gNear);
+          this.px(sx + 4, hy - ch + 9, 5, 3, gNear);
+          this.px(sx + 6, hy - ch + 4, 3, 7, gNear);
+        });
+        this.px(0, hy, W, H - hy, gNear);
+        break;
+      }
+      case 'cybergrid': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        const gY = Math.floor(H * 0.6);
+        this.px(0, gY, W, H - gY, gNear);
+        this.pen.glow(cx, gY, 54, palette.accent, 0.25);
+        this.px(0, gY, W, 2, palette.accent);
+        for (let i = 1; i <= 11; i++) {
+          const ly = gY + Math.floor(Math.pow(i / 11, 1.85) * (H - gY));
+          this.px(0, ly, W, 1, rgba(palette.accent2, 0.5 + (i / 11) * 0.5));
+        }
+        const scroll = (t * 0.55) % 1;
+        for (let i = -12; i <= 12; i++) {
+          const bx = cx + (i + scroll - 0.5) * 38;
+          for (let step = 0; step < H - gY; step++) {
+            const p = step / (H - gY);
+            this.px(Math.round(cx + (bx - cx) * p), gY + step, 1, 1, palette.accent);
+          }
+        }
+        break;
+      }
+      case 'space': {
+        this.pen.glow(Math.floor(W * 0.3), Math.floor(H * 0.32), 56, palette.accent, 0.16);
+        this.pen.glow(Math.floor(W * 0.72), Math.floor(H * 0.42), 46, palette.accent2, 0.16);
+        for (let i = 0; i < 30; i++) {
+          const ax = Math.floor(hash(i * 4.2) * W);
+          const ay = Math.floor(H * 0.42 + Math.sin(ax * 0.025) * 14 + hash(i * 9.1) * 10);
+          this.px(ax, ay, 2 + (i % 2), 2, i % 2 === 0 ? palette.accent2 : farHaze);
+        }
+        for (let x = 0; x < W; x++) {
+          const h = Math.floor(24 + Math.sin(x * 0.032) * 8 + Math.cos(x * 0.085) * 3);
+          this.px(x, H - h, 1, h, gMid);
+          this.px(x, H - h, 1, 2, mixHex(gMid, palette.accent, 0.25));
+        }
+        this.pen.disc(cx - 72, H - 12, 7, gNear);
+        this.pen.disc(cx + 68, H - 10, 9, gNear);
+        break;
+      }
+      case 'island': {
+        const islands = [
+          { x: cx - 108, y: Math.floor(H * 0.46), w: 62 },
+          { x: cx + 32, y: Math.floor(H * 0.35), w: 78 }
+        ];
+        islands.forEach((isl, idx) => {
+          const bob = Math.round(Math.sin(t * 1.4 + idx * 2) * 3);
+          const y0 = isl.y + bob;
+          this.pen.bevelBox(isl.x, y0, isl.w, 5, palette.accent, '#ffffff', gMid);
+          this.px(isl.x + 5, y0 + 5, isl.w - 10, 9, gMid);
+          this.px(isl.x + 15, y0 + 14, isl.w - 30, 10, gNear);
+          this.pen.drawTree(isl.x + 18, y0, 22, gMid, palette.accent2, gNear, '#3b2318');
+          const wfX = isl.x + Math.floor(isl.w * 0.56);
+          for (let wy = 0; wy < 56; wy++) {
+            const flick = ((wy + Math.floor(t * 18)) % 5) < 2;
+            this.px(wfX, y0 + 4 + wy, 3, 1, flick ? '#ffffff' : palette.accent2);
+          }
+          this.pen.glow(wfX + 2, y0 + 58, 9, '#ffffff', 0.22);
+        });
+        this.px(0, H - 14, W, 14, gNear);
+        break;
+      }
+      case 'village': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        [-126, -46, 36, 110].forEach((dx, idx) => {
+          const hx = cx + dx;
+          const hw = 30 + (idx % 2) * 6;
+          const hh = 22 + (idx % 2) * 5;
+          this.pen.bevelBox(hx, hy - hh, hw, hh, gMid, mixHex(gMid, '#ffffff', 0.14), gNear, '#090910');
+          for (let r = 0; r < 10; r++) {
+            this.px(hx - 3 + r, hy - hh - 10 + r, hw + 6 - r * 2, 1, gNear);
+          }
+          this.pen.glow(hx + 9, hy - hh + 10, 10, palette.accent, 0.22);
+          this.pen.drawWindow(hx + 6, hy - hh + 6, 7, 7, gNear, palette.accent, '#ffffff', true);
+          this.px(hx + hw - 8, hy - hh - 11, 4, 7, gNear);
+          for (let s = 0; s < 4; s++) {
+            const prog = (t * 0.45 + s * 0.25 + idx * 0.15) % 1;
+            const sx = hx + hw - 6 + Math.round(Math.sin(t * 2 + s) * 3);
+            const sy = hy - hh - 13 - Math.floor(prog * 18);
+            this.pen.disc(sx, sy, 2 + Math.floor(prog * 1.5), rgba('#e2e8f0', 0.5 * (1 - prog)));
+          }
+        });
+        this.px(0, hy, W, H - hy, gNear);
+        break;
+      }
+      case 'lighthouse': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        this.px(0, hy - 22, Math.floor(W * 0.34), 22, gMid);
+        this.px(0, hy - 32, Math.floor(W * 0.22), 10, gNear);
+        const lx = Math.floor(W * 0.13);
+        this.pen.bevelBox(lx, hy - 78, 12, 46, '#e2e8f0', '#ffffff', '#94a3b8', '#090910');
+        this.px(lx, hy - 66, 12, 8, palette.accent2);
+        this.px(lx, hy - 48, 12, 8, palette.accent2);
+        this.pen.glow(lx + 6, hy - 84, 15, palette.accent, 0.35);
+        this.px(lx + 2, hy - 88, 8, 10, palette.accent);
+        this.px(lx - 1, hy - 91, 14, 3, gNear);
+        break;
+      }
+      case 'temple': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        const tx = cx - 28;
+        for (let tier = 0; tier < 3; tier++) {
+          const w = 56 - tier * 12;
+          const x0 = tx + tier * 6;
+          const y0 = hy - 22 - tier * 20;
+          this.pen.bevelBox(x0 + 5, y0, w - 10, 16, gMid, mixHex(gMid, '#ffffff', 0.15), gNear, '#090910');
+          this.pen.bevelBox(x0 - 3, y0 - 4, w + 6, 4, gNear, mixHex(gNear, palette.accent, 0.2), '#07070c');
+          this.pen.glow(x0 + Math.floor(w / 2), y0 + 8, 9, palette.accent, 0.25);
+          this.px(x0 + Math.floor(w / 2) - 3, y0 + 4, 6, 7, palette.accent);
+        }
+        this.px(tx + 27, hy - 76, 2, 14, palette.accent2);
+        this.pen.drawTree(cx - 90, hy, 34, gMid, palette.accent, gNear, '#2b1b14');
+        this.pen.drawTree(cx + 90, hy, 32, gMid, palette.accent, gNear, '#2b1b14');
+        this.px(0, hy, W, H - hy, gNear);
+        break;
+      }
+      case 'arctic': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        [cx - 115, cx, cx + 115].forEach((ix, i) => {
+          const ih = 28 + i * 8;
+          for (let r = 0; r < ih; r++) {
+            const w = 8 + r * 1.5;
+            const col = r < 8 ? '#f8fafc' : mixHex(gFar, '#ffffff', 0.25);
+            this.px(ix - w / 2, hy - ih + r, w, 1, col);
+          }
+        });
+        this.px(0, hy, W, H - hy, gMid);
+        break;
+      }
+      case 'arcade': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        for (let x = 0; x < W; x += 20) {
+          this.pen.bevelBox(x, hy, 19, H - hy, gMid, palette.accent, gNear);
+          this.px(x, hy, 19, 3, palette.accent);
+        }
+        this.pen.bevelBox(cx - 88, hy - 44, 54, 7, palette.accent2, '#ffffff', gNear, '#090910');
+        this.pen.bevelBox(cx + 38, hy - 56, 60, 7, palette.accent, '#ffffff', gNear, '#090910');
+        const kx = cx - 140;
+        this.pen.bevelBox(kx, hy - 36, 36, 36, gFar, mixHex(gFar, '#ffffff', 0.2), gNear, '#090910');
+        for (let b = 0; b < 36; b += 10) this.px(kx + b, hy - 42, 6, 6, gFar);
+        break;
+      }
+      case 'meadow': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        for (let x = 0; x < W; x++) {
+          const h1 = Math.floor(20 + Math.sin(x * 0.022) * 10);
+          const h2 = Math.floor(11 + Math.cos(x * 0.032) * 6);
+          this.px(x, hy - h1, 1, h1 + 16, gFar);
+          this.px(x, hy - h2 + 5, 1, h2 + 16, gMid);
+        }
+        this.pen.drawTree(cx - 115, hy - 6, 36, gMid, mixHex(gMid, palette.accent, 0.3), gNear, '#3b2318');
+        this.px(0, hy, W, H - hy, gNear);
+        this.drawForegroundFraming(hy, mixHex(gNear, '#000000', 0.35), palette.accent);
+        for (let i = 0; i < 32; i++) {
+          const fx = Math.floor(hash(i * 5.7) * W);
+          const fy = hy + 4 + Math.floor(hash(i * 9.3) * (H - hy - 10));
+          this.px(fx, fy, 2, 2, i % 2 === 0 ? palette.accent : palette.accent2);
+        }
+        break;
+      }
+      case 'subway': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        const by = Math.floor(H * 0.62);
+        this.pen.bevelBox(0, by, W, 9, gMid, palette.accent, gNear);
+        for (let x = 20; x < W; x += 50) {
+          this.pen.bevelBox(x, by + 9, 8, H - by, gNear, gMid, '#05050a');
+        }
+        this.px(0, H - 16, W, 16, gNear);
+        break;
+      }
+      case 'cafe': {
+        // Exterior sidewalk cafe fallback if ever referenced directly
+        this.cafeSim.render(this.pen, this.theme, W, H, t);
+        break;
+      }
+      case 'themepark': {
+        renderDisneyInterior(this.pen, this.theme, W, H, t);
+        break;
+      }
+      case 'fairground': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        for (let x = 0; x < W; x++) {
+          const track = Math.floor(22 + Math.sin(x * 0.035) * 14);
+          this.px(x, hy - track, 1, 2, farHaze);
+          if (x % 12 === 0) this.px(x, hy - track, 1, track, farHaze);
+        }
+        [cx - 102, cx + 102].forEach((tx, idx) => {
+          const tw = idx === 0 ? 58 : 48;
+          const th = idx === 0 ? 44 : 36;
+          for (let r = 0; r < th; r++) {
+            const rowW = Math.floor(6 + (r / th) * tw);
+            for (let x = 0; x < rowW; x += 5) {
+              this.px(tx - Math.floor(rowW / 2) + x, hy - th + r, 5, 1, ((x / 5) | 0) % 2 === 0 ? palette.accent : '#fff5f8');
+            }
+          }
+          this.px(tx, hy - th - 8, 2, 8, '#ffffff');
+          this.px(tx + 2, hy - th - 8, 6, 3, palette.accent2);
+        });
+        this.px(0, hy, W, H - hy, gNear);
+        // Fairground visitors strolling on midway!
+        for (let v = 0; v < 5; v++) {
+          const vx = ((t * (11 + v * 2) + v * 72) % (W + 40)) - 20;
+          this.pen.drawPerson(vx, hy + 14 + (v % 3) * 8, {
+            dir: 1, walkPhase: t * 8 + v,
+            shirt: v % 2 === 0 ? palette.accent : palette.accent2
+          });
+        }
+        break;
+      }
+      case 'boardwalk': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        this.pen.bevelBox(0, hy - 3, W, 8, gMid, mixHex(gMid, '#ffffff', 0.16), gNear);
+        for (let x = 10; x < W; x += 26) this.px(x, hy + 5, 4, H - hy, gNear);
+        [cx - 120, cx - 30].forEach((bx, i) => {
+          this.pen.bevelBox(bx, hy - 40, 46, 37, gFar, mixHex(gFar, '#ffffff', 0.14), gNear, '#090910');
+          this.px(bx - 3, hy - 44, 52, 5, i === 0 ? palette.accent : palette.accent2);
+          this.pen.glow(bx + 23, hy - 22, 20, palette.accent, 0.24);
+          this.px(bx + 7, hy - 30, 32, 16, palette.accent);
+        });
+        for (let v = 0; v < 4; v++) {
+          const vx = W - (((t * 14 + v * 84) % (W + 40)) - 20);
+          this.pen.drawPerson(vx, hy + 2, { dir: -1, walkPhase: t * 8 + v, shirt: palette.accent2 });
+        }
+        break;
+      }
+      case 'ramen': {
+        for (let i = 0; i < 12; i++) this.px(i * 42, hy - 68, 36, 68, farHaze);
+        const sx = cx - 88;
+        const sw = 176;
+        this.pen.bevelBox(sx, hy - 72, sw, 72, gMid, mixHex(gMid, '#ffffff', 0.14), gNear, '#090910');
+        this.pen.bevelBox(sx - 10, hy - 80, sw + 20, 11, gNear, palette.accent2, '#07070c');
+        this.pen.glow(cx, hy - 28, 40, palette.accent, 0.3);
+        this.px(sx + 10, hy - 44, sw - 20, 30, palette.accent);
+        for (let nx = sx + 12; nx < sx + sw - 16; nx += 16) {
+          this.pen.bevelBox(nx, hy - 56, 12, 14, palette.accent2, '#ffffff', '#7f1d1d');
+        }
+        [sx + 4, sx + sw - 12].forEach((lx) => {
+          this.pen.glow(lx + 4, hy - 60, 14, '#ff4d6d', 0.35);
+          this.px(lx, hy - 66, 8, 13, '#ff4d6d');
+          this.px(lx + 2, hy - 63, 4, 7, '#ffd166');
+        });
+        this.px(0, hy, W, H - hy, gNear);
+        // Seated customers at ramen counter!
+        [cx - 40, cx + 10, cx + 52].forEach((rx, ri) => {
+          this.pen.drawPerson(rx, hy + 8, {
+            dir: 1, sitting: true, cup: true, walkPhase: t * 2 + ri,
+            shirt: ri === 0 ? '#f43f5e' : ri === 1 ? '#3b82f6' : '#eab308'
+          });
+        });
+        break;
+      }
+      case 'diner': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        const dx = cx - 96;
+        const dw = 192;
+        this.pen.bevelBox(dx, hy - 52, dw, 52, gMid, '#e2e8f0', gNear, '#090910');
+        this.px(dx - 5, hy - 58, dw + 10, 6, '#e2e8f0');
+        this.px(dx - 5, hy - 54, dw + 10, 3, palette.accent);
+        this.pen.glow(cx, hy - 30, 42, palette.accent2, 0.25);
+        this.px(dx + 14, hy - 40, dw - 28, 22, palette.accent2);
+        for (let wx = dx + 38; wx < dx + dw - 24; wx += 30) this.px(wx, hy - 40, 2, 22, gNear);
+        this.px(0, hy, W, H - hy, gNear);
+        const carX = cx + 44;
+        this.pen.bevelBox(carX, hy - 12, 44, 8, palette.accent, '#ffffff', gNear, '#090910');
+        this.px(carX + 8, hy - 18, 24, 6, palette.accent2);
+        this.pen.disc(carX + 8, hy - 4, 4, '#09090f');
+        this.pen.disc(carX + 34, hy - 4, 4, '#09090f');
+        break;
+      }
+      case 'library': {
+        this.px(0, 0, Math.floor(W * 0.24), H, gNear);
+        this.px(Math.floor(W * 0.76), 0, Math.ceil(W * 0.24), H, gNear);
+        for (let y = 20; y < H - 28; y += 24) {
+          this.px(6, y, Math.floor(W * 0.21), 3, gMid);
+          this.px(Math.floor(W * 0.78), y, Math.floor(W * 0.2), 3, gMid);
+          for (let bx = 10; bx < Math.floor(W * 0.21); bx += 7) {
+            const bh = 13 + Math.floor(hash(bx + y) * 7);
+            this.px(bx, y - bh, 5, bh, (bx + y) % 3 === 0 ? palette.accent : palette.accent2);
+          }
+          for (let bx = Math.floor(W * 0.78); bx < W - 10; bx += 7) {
+            const bh = 13 + Math.floor(hash(bx * 2 + y) * 7);
+            this.px(bx, y - bh, 5, bh, (bx + y) % 2 === 0 ? palette.accent2 : gFar);
+          }
+        }
+        this.pen.bevelBox(0, H - 28, W, 28, gMid, palette.accent, gNear);
+        const lx = cx - 44;
+        this.px(lx, H - 44, 3, 16, gNear);
+        this.pen.glow(lx + 1, H - 48, 22, palette.accent, 0.3);
+        this.pen.bevelBox(lx - 7, H - 51, 17, 7, palette.accent, '#ffffff', palette.accent2);
+        // Reader sitting at library desk!
+        this.pen.drawPerson(cx + 12, H - 24, { dir: -1, sitting: true, cup: true, walkPhase: t * 2, shirt: palette.accent2 });
+        break;
+      }
+      case 'greenhouse': {
+        for (let x = 28; x < W; x += 58) this.px(x, 0, 2, hy, gFar);
+        this.px(0, 22, W, 2, gFar);
+        this.px(0, 60, W, 2, gFar);
+        for (let x = 0; x < W; x++) {
+          const fh = Math.floor(22 + Math.sin(x * 0.04) * 11 + Math.cos(x * 0.1) * 5);
+          this.px(x, hy - fh, 1, fh + 10, gMid);
+        }
+        [cx - 90, cx, cx + 90].forEach((px0, i) => {
+          this.px(px0, 24, 2, 22, gNear);
+          this.pen.bevelBox(px0 - 6, 46, 14, 8, palette.accent2, '#ffffff', gNear);
+          this.pen.disc(px0, 43, 9, i % 2 === 0 ? palette.accent : gFar);
+        });
+        this.px(0, hy, W, H - hy, gNear);
+        break;
+      }
+      case 'venice': {
+        let vx = 0;
+        let idx = 0;
+        while (vx < W) {
+          const hw = 28 + Math.floor(hash(idx * 5.2) * 18);
+          const hh = 42 + Math.floor(hash(idx * 9.1) * 36);
+          const bCol = idx % 2 === 0 ? gMid : gFar;
+          this.pen.bevelBox(vx, hy - hh, hw - 2, hh, bCol, mixHex(bCol, '#ffffff', 0.15), gNear, '#090910');
+          this.px(vx, hy - hh - 3, hw - 2, 3, palette.accent2);
+          for (let wy = hy - hh + 8; wy < hy - 8; wy += 13) {
+            this.pen.drawWindow(vx + 6, wy, 6, 8, gNear, palette.accent, '#ffffff', false);
+            if (hw > 32) this.pen.drawWindow(vx + 18, wy, 6, 8, gNear, palette.accent, '#ffffff', false);
+          }
+          vx += hw;
+          idx++;
+        }
+        for (let dx = -30; dx <= 30; dx++) {
+          const arch = Math.floor(Math.cos((dx / 30) * (Math.PI / 2)) * 13);
+          this.px(cx + dx, hy - arch - 6, 1, 6, gNear);
+        }
+        break;
+      }
+      case 'station': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        const py = Math.floor(H * 0.62);
+        this.px(0, py + 10, W, H - py, gNear);
+        this.pen.bevelBox(cx - 140, py - 54, 280, 6, gMid, '#ffffff', gNear, '#090910');
+        [cx - 110, cx, cx + 110].forEach((px0) => this.px(px0, py - 48, 4, 58, gMid));
+        this.pen.glow(cx, py - 37, 13, '#fff8eb', 0.22);
+        this.pen.disc(cx, py - 37, 7, '#fff8eb');
+        this.px(cx, py - 41, 1, 4, '#111111');
+        this.px(cx, py - 37, 4, 1, '#111111');
+        this.pen.bevelBox(cx - 88, py - 7, 34, 5, palette.accent2, '#ffffff', gNear);
+        this.pen.drawPerson(cx - 72, py - 2, { dir: 1, sitting: true, shirt: palette.accent });
+        this.pen.drawPerson(cx + 42, py + 10, { dir: -1, walkPhase: t * 3, shirt: '#f8fafc' });
+        break;
+      }
+      case 'aquarium': {
+        for (let x = 0; x < W; x++) {
+          const sh = Math.floor(19 + Math.sin(x * 0.025) * 7);
+          this.px(x, H - sh, 1, sh, gMid);
+        }
+        for (let k = 0; k < 14; k++) {
+          const kx = Math.floor(W * (0.04 + k * 0.07));
+          const kh = 38 + (k % 3) * 20;
+          for (let y = 0; y < kh; y += 2) {
+            const sway = Math.round(Math.sin(t * 2 + y * 0.08 + k) * 3);
+            this.px(kx + sway, H - 16 - y, 2, 2, k % 2 === 0 ? palette.accent : palette.accent2);
+          }
+        }
+        [cx - 108, cx + 82].forEach((kx) => {
+          this.px(kx, H - 35, 16, 19, palette.accent2);
+          this.px(kx - 6, H - 42, 10, 13, palette.accent);
+          this.px(kx + 10, H - 45, 10, 16, palette.accent);
+        });
+        break;
+      }
+      case 'treehouse': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        const tx = cx - 86;
+        this.px(tx, 16, 32, H - 16, gMid);
+        this.pen.disc(tx + 16, 14, 36, gFar);
+        this.pen.bevelBox(tx - 10, hy - 76, 54, 32, palette.ground[0], palette.accent2, gNear, '#090910');
+        for (let r = 0; r < 13; r++) this.px(tx - 16 + r, hy - 89 + r, 66 - r * 2, 1, gNear);
+        this.pen.glow(tx + 9, hy - 62, 11, palette.accent, 0.3);
+        this.pen.drawWindow(tx + 4, hy - 67, 10, 10, gNear, palette.accent, '#ffffff', true);
+        this.pen.glow(tx + 30, hy - 62, 11, palette.accent2, 0.3);
+        this.pen.drawWindow(tx + 25, hy - 67, 10, 10, gNear, palette.accent2, '#ffffff', true);
+        const tx2 = cx + 68;
+        this.px(tx2, 22, 28, H - 22, gMid);
+        this.pen.disc(tx2 + 14, 19, 32, gFar);
+        for (let bx = tx + 44; bx < tx2; bx += 3) {
+          const sag = Math.floor(Math.sin(((bx - tx - 44) / (tx2 - tx - 44)) * Math.PI) * 11);
+          this.px(bx, hy - 48 + sag, 2, 2, palette.accent2);
+        }
+        this.px(0, hy, W, H - hy, gNear);
+        break;
+      }
+      case 'paris': {
+        this.drawFarHills(hy, horizonSky, gFar);
+        const ex = cx + 86;
+        for (let y = 0; y < 90; y++) {
+          const half = Math.max(1, Math.floor(Math.pow(y / 90, 1.7) * 22));
+          this.px(ex - half, hy - 90 + y, half * 2, 1, gFar);
+        }
+        this.px(ex - 6, hy - 22, 12, 22, horizonSky);
+        this.pen.bevelBox(cx - 148, hy - 90, 150, 90, gMid, mixHex(gMid, '#ffffff', 0.14), gNear, '#090910');
+        for (let wy = hy - 78; wy < hy - 22; wy += 21) {
+          for (let wx = cx - 134; wx < cx - 10; wx += 22) {
+            this.pen.glow(wx + 5, wy + 6, 10, palette.accent, 0.2);
+            this.pen.drawWindow(wx, wy, 10, 14, gNear, palette.accent, '#ffffff', true);
+            this.px(wx - 2, wy + 11, 14, 2, gNear);
+          }
+        }
+        this.px(0, hy, W, H - hy, gNear);
+        break;
+      }
+      case 'cinema': {
+        for (let i = 0; i < 10; i++) this.px(i * 42, hy - 68, 36, 68, farHaze);
+        const mx = cx - 88;
+        const mw = 176;
+        this.pen.bevelBox(mx, hy - 86, mw, 86, gMid, mixHex(gMid, '#ffffff', 0.14), gNear, '#090910');
+        this.pen.bevelBox(mx - 6, hy - 60, mw + 12, 19, gNear, '#ffffff', '#05050a');
+        this.pen.glow(cx, hy - 51, 42, palette.accent, 0.28);
+        this.px(mx - 3, hy - 57, mw + 6, 13, palette.accent);
+        const phase = Math.floor(t * 8) % 2;
+        for (let bx = mx - 5; bx < mx + mw + 6; bx += 5) {
+          if (((bx / 5) + phase) % 2 === 0) {
+            this.px(bx, hy - 60, 2, 2, '#ffffff');
+            this.px(bx, hy - 43, 2, 2, '#ffffff');
+          }
+        }
+        this.px(mx + Math.floor(mw * 0.35), hy - 35, Math.floor(mw * 0.3), 35, palette.accent2);
+        this.px(0, hy, W, H - hy, gNear);
+        // Guests arriving at cinema entrance
+        this.pen.drawPerson(cx - 28, hy + 8, { dir: 1, walkPhase: t * 6, shirt: palette.accent });
+        this.pen.drawPerson(cx + 32, hy + 10, { dir: -1, walkPhase: t * 6 + 1, shirt: '#e2e8f0' });
+        break;
+      }
+    }
+  }
+
+  drawSprite() {
+    const { sprite, palette } = this.theme;
+    if (!sprite || sprite === 'none') return;
+    const W = this.W;
+    const H = this.H;
+    const cx = Math.floor(W / 2);
+    const hy = this.horizonY();
+    const t = this.time;
+
+    switch (sprite) {
+      case 'flamingo': {
+        const fx = cx + 52;
+        const fy = hy - 2;
+        const step = Math.sin(t * 2.2) > 0 ? 2 : 0;
+        this.px(fx, fy - 14, 2, 16, '#f4a261');
+        this.px(fx + 3, fy - 14, 2, 12 + step, '#f4a261');
+        this.pen.disc(fx + 2, fy - 17, 6, '#ff8da1');
+        this.pen.disc(fx + 3, fy - 16, 3, '#ffd6e0');
+        const bob = Math.round(Math.sin(t * 1.8) * 1.5);
+        this.px(fx - 6, fy - 30 + bob, 3, 14, '#ff8da1');
+        this.pen.disc(fx - 6, fy - 31 + bob, 3, '#ff7096');
+        this.px(fx - 12, fy - 31 + bob, 4, 3, '#ffd166');
+        this.px(fx - 13, fy - 29 + bob, 2, 2, '#1a1423');
+        break;
+      }
+      case 'flock': {
+        for (let i = 0; i < 6; i++) {
+          const bx = ((t * 30 + i * 38) % (W + 48)) - 24;
+          const by = Math.floor(H * 0.24 + i * 8 + Math.sin(t * 3 + i) * 4);
+          const flap = Math.round(Math.sin(t * 10 + i) * 2.5);
+          this.px(bx, by, 3, 2, palette.accent);
+          this.px(bx - 3, by - flap, 3, 2, palette.accent);
+          this.px(bx + 3, by - flap, 3, 2, palette.accent);
+        }
+        break;
+      }
+      case 'train': {
+        const tx = ((t * 72) % (W + 200)) - 150;
+        const ty = Math.floor(H * 0.62) - 10;
+        for (let c = 0; c < 4; c++) {
+          const carX = tx + c * 35;
+          this.pen.bevelBox(carX, ty, 32, 10, palette.ground[2], palette.accent2, '#05050a');
+          for (let w = 3; w < 29; w += 6) {
+            this.px(carX + w, ty + 4, 3, 3, palette.accent);
+          }
+        }
+        this.pen.glow(tx + 144, ty + 6, 15, '#ffffff', 0.32);
+        this.px(tx + 140, ty + 4, 12, 3, '#ffffff');
+        break;
+      }
+      case 'sailboat': {
+        const sx = ((t * 15) % (W + 64)) - 32;
+        const bob = Math.round(Math.sin(t * 2.2) * 1.5);
+        const sy = hy - 3 + bob;
+        this.pen.bevelBox(sx - 10, sy, 22, 4, palette.ground[2], palette.accent2, '#05050a');
+        this.px(sx, sy - 21, 2, 21, '#e2e8f0');
+        for (let r = 0; r < 16; r++) {
+          this.px(sx + 2, sy - 19 + r, Math.floor(r * 0.8) + 2, 1, '#ffffff');
+        }
+        break;
+      }
+      case 'campfire': {
+        const fx = cx;
+        const fy = hy + 8;
+        this.pen.glow(fx, fy - 5, 30, palette.accent, 0.34);
+        this.px(fx - 10, fy, 20, 4, '#4a2c18');
+        for (let f = 0; f < 12; f++) {
+          const x0 = fx - 6 + Math.floor(hash(f + Math.floor(t * 10)) * 12);
+          const fh = 5 + Math.floor(hash(f * 2 + Math.floor(t * 12)) * 11);
+          this.px(x0, fy - fh, 2, fh, fh > 10 ? palette.accent2 : palette.accent);
+        }
+        break;
+      }
+      case 'cat': {
+        const kx = cx - 28;
+        const ky = hy - 2;
+        this.px(kx, ky - 11, 11, 11, '#09090f');
+        this.px(kx + 2, ky - 18, 8, 7, '#09090f');
+        this.px(kx + 2, ky - 21, 2, 3, '#09090f');
+        this.px(kx + 8, ky - 21, 2, 3, '#09090f');
+        if (Math.floor(t * 2) % 7 !== 0) {
+          this.px(kx + 3, ky - 15, 2, 2, palette.accent);
+          this.px(kx + 7, ky - 15, 2, 2, palette.accent);
+        }
+        const sway = Math.round(Math.sin(t * 3) * 3);
+        this.px(kx + 11, ky - 3, 6, 2, '#09090f');
+        this.px(kx + 16 + sway, ky - 8, 2, 6, '#09090f');
+        break;
+      }
+      case 'ufo': {
+        const ux = Math.floor(cx + Math.sin(t * 0.9) * (W * 0.24));
+        const uy = Math.floor(H * 0.28 + Math.cos(t * 2.1) * 6);
+        if (Math.sin(t * 1.5) > -0.2) {
+          for (let r = 0; r < 38; r += 3) {
+            this.px(ux - 3 - r * 0.22, uy + 6 + r, 6 + r * 0.44, 2, rgba(palette.accent, 0.35));
+          }
+        }
+        this.pen.glow(ux, uy, 20, palette.accent2, 0.28);
+        this.px(ux - 6, uy - 5, 12, 5, palette.accent2);
+        this.px(ux - 14, uy, 28, 5, '#cbd5e1');
+        const lightOff = Math.floor(t * 8) % 3;
+        this.px(ux - 10 + lightOff * 8, uy + 2, 3, 2, palette.accent);
+        break;
+      }
+      case 'jellyfish': {
+        for (let i = 0; i < 3; i++) {
+          const jx = Math.floor(W * (0.25 + i * 0.26) + Math.sin(t + i * 2) * 12);
+          const jy = Math.floor(H * 0.38 + Math.cos(t * 1.4 + i) * 14);
+          const pulse = Math.round(Math.sin(t * 3 + i) * 2);
+          this.pen.glow(jx, jy, 20, palette.accent, 0.25);
+          this.px(jx - 8 - pulse, jy, 16 + pulse * 2, 6, palette.accent);
+          this.px(jx - 5, jy - 3, 10, 3, palette.accent2);
+          for (let k = -5; k <= 5; k += 3) {
+            const wave = Math.round(Math.sin(t * 4 + k + i) * 2.5);
+            this.px(jx + k + wave, jy + 6, 2, 13, palette.accent2);
+          }
+        }
+        break;
+      }
+      case 'koi': {
+        for (let i = 0; i < 4; i++) {
+          const kx = ((t * (20 + i * 5) + i * 95) % (W + 48)) - 24;
+          const ky = hy + 14 + i * 13 + Math.round(Math.sin(t * 2 + i) * 4);
+          const wag = Math.round(Math.sin(t * 7 + i) * 2);
+          this.px(kx, ky, 9, 3, i % 2 === 0 ? palette.accent : palette.accent2);
+          this.px(kx - 3, ky + wag, 3, 3, '#ffffff');
+        }
+        break;
+      }
+      case 'windmill': {
+        const wx = cx + 82;
+        const wy = hy - 36;
+        this.pen.bevelBox(wx - 7, wy, 14, 36, palette.ground[2], palette.accent2, '#07070c');
+        this.px(wx - 5, wy - 7, 10, 7, palette.accent2);
+        const angle = t * 1.4;
+        for (let b = 0; b < 4; b++) {
+          const a = angle + (b * Math.PI) / 2;
+          for (let r = 2; r <= 22; r++) {
+            this.px(Math.round(wx + Math.cos(a) * r), Math.round(wy + Math.sin(a) * r), 2, 2, '#ffffff');
+          }
+        }
+        break;
+      }
+      case 'lanterns': {
+        for (let i = 0; i < 9; i++) {
+          const lx = Math.floor(W * (0.08 + i * 0.1) + Math.sin(t + i * 1.7) * 7);
+          const ly = H - (((t * 14 + i * 32) % (H + 32)));
+          this.pen.glow(lx + 3, ly + 4, 12, palette.accent, 0.25);
+          this.px(lx, ly, 6, 8, palette.accent);
+          this.px(lx + 1, ly + 1, 4, 5, palette.accent2);
+          this.px(lx + 2, ly + 8, 2, 2, '#fff3b0');
+        }
+        break;
+      }
+      case 'invaders': {
+        const stepX = Math.round(Math.sin(t * 1.8) * 26);
+        const frame = Math.floor(t * 3) % 2;
+        for (let i = 0; i < 4; i++) {
+          const ix = Math.floor(cx - 108 + i * 72 + stepX);
+          const iy = Math.floor(H * 0.24 + (i % 2) * 16);
+          const col = i % 2 === 0 ? palette.accent : palette.accent2;
+          this.pen.glow(ix, iy, 13, col, 0.22);
+          this.px(ix - 6, iy, 12, 6, col);
+          this.px(ix - 3, iy - 3, 6, 3, col);
+          this.px(ix - 4, iy + 2, 2, 2, '#000000');
+          this.px(ix + 2, iy + 2, 2, 2, '#000000');
+          this.px(ix - 6 - frame * 2, iy + 6, 3, 3, col);
+          this.px(ix + 3 + frame * 2, iy + 6, 3, 3, col);
+        }
+        break;
+      }
+      case 'astronaut': {
+        const ax = Math.floor(cx - 48 + Math.sin(t * 0.8) * 18);
+        const ay = Math.floor(H * 0.4 + Math.cos(t * 1.1) * 10);
+        this.px(ax, ay, 8, 8, '#ffffff');
+        this.px(ax + 3, ay + 2, 5, 3, palette.accent);
+        this.px(ax, ay + 8, 8, 10, '#e2e8f0');
+        this.px(ax - 3, ay + 10, 3, 6, palette.accent2);
+        this.px(ax, ay + 18, 3, 5, '#cbd5e1');
+        this.px(ax + 5, ay + 18, 3, 5, '#cbd5e1');
+        break;
+      }
+      case 'dragonfly': {
+        for (let i = 0; i < 5; i++) {
+          const dx = Math.floor(cx + Math.sin(t * (1.2 + i * 0.2) + i * 2) * (W * 0.34));
+          const dy = Math.floor(H * 0.55 + Math.cos(t * 2.5 + i) * 20);
+          this.px(dx, dy, 6, 2, palette.accent);
+          const wing = Math.floor(t * 20) % 2;
+          this.px(dx + 1, dy - 3 + wing * 2, 3, 3, '#ffffff');
+        }
+        break;
+      }
+      case 'comet': {
+        const progress = (t * 0.28) % 1.4;
+        if (progress < 1) {
+          const cx0 = Math.floor(progress * (W + 64) - 32);
+          const cy0 = Math.floor(H * 0.12 + progress * (H * 0.32));
+          this.pen.glow(cx0, cy0, 16, palette.accent, 0.32);
+          for (let k = 0; k < 20; k++) {
+            this.px(cx0 - k * 2.5, cy0 - Math.floor(k * 0.9), 2, 2, k < 5 ? '#ffffff' : palette.accent);
+          }
+          this.pen.disc(cx0, cy0, 3, '#ffffff');
+        }
+        break;
+      }
+      case 'aurora': {
+        for (let x = 0; x < W; x += 2) {
+          const wave = Math.sin(x * 0.03 + t * 1.4) * 11 + Math.cos(x * 0.012 - t) * 8;
+          const y0 = Math.floor(H * 0.15 + wave);
+          const h = Math.floor(26 + Math.sin(x * 0.045 + t * 2) * 11);
+          for (let dy = 0; dy < h; dy += 2) {
+            const col = dy < h * 0.45 ? palette.accent : palette.accent2;
+            this.px(x, y0 + dy, 2, 2, rgba(col, 0.38 * (1 - dy / h)));
+          }
+        }
+        break;
+      }
+      case 'lighthouseBeam': {
+        const lx = Math.floor(W * 0.13) + 6;
+        const ly = hy - 83;
+        const sweep = Math.sin(t * 1.2);
+        if (sweep > -0.35) {
+          for (let d = 6; d < 155; d += 2) {
+            const spread = Math.floor(d * 0.14);
+            const bx = lx + d;
+            const by = Math.floor(ly + sweep * d * 0.12);
+            this.px(bx, by - spread, 2, spread * 2 + 2, rgba(palette.accent, 0.24));
+          }
+        }
+        break;
+      }
+      case 'slime': {
+        for (let i = 0; i < 3; i++) {
+          const sx = cx - 64 + i * 64;
+          const jump = Math.abs(Math.sin(t * 3.2 + i * 1.3));
+          const sy = hy - 7 - Math.floor(jump * 20);
+          const col = i === 1 ? palette.accent2 : palette.accent;
+          this.px(sx - 6, sy, 12, 8, col);
+          this.px(sx - 5, sy - 3, 10, 3, col);
+          this.px(sx - 3, sy + 2, 2, 2, '#000000');
+          this.px(sx + 1, sy + 2, 2, 2, '#000000');
+        }
+        break;
+      }
+      case 'lightning': {
+        if (Math.sin(t * 4.7) > 0.92) {
+          let lx = cx + 30;
+          for (let ly = 0; ly < hy; ly += 3) {
+            this.px(lx, ly, 2, 3, '#ffffff');
+            lx += Math.round((hash(ly + Math.floor(t * 20)) - 0.5) * 8);
+          }
+        }
+        break;
+      }
+      case 'steam': {
+        const sx = cx;
+        const sy = hy - 22;
+        for (let i = 0; i < 8; i++) {
+          const prog = (t * 0.6 + i * 0.2) % 1.4;
+          if (prog < 1) {
+            const xOff = Math.round(Math.sin(t * 3 + i * 2) * 4 + (i % 2 === 0 ? -18 : 14));
+            const py = sy - Math.floor(prog * 34);
+            this.pen.disc(sx + xOff, py, 2 + Math.floor(prog * 1.5), rgba('#ffffff', 0.45 * (1 - prog)));
+          }
+        }
+        break;
+      }
+      case 'fireworks': {
+        this.drawFireworksBurst();
+        break;
+      }
+      case 'ferris': {
+        const fx = cx;
+        const fy = hy - 56;
+        const r = 40;
+        for (let d = 0; d < 56; d++) {
+          this.px(fx - Math.floor(d * 0.35), fy + d, 2, 1, palette.ground[2]);
+          this.px(fx + Math.floor(d * 0.35), fy + d, 2, 1, palette.ground[2]);
+        }
+        this.pen.glow(fx, fy, 44, palette.accent, 0.16);
+        for (let a = 0; a < 64; a++) {
+          const ang = (a / 64) * Math.PI * 2;
+          this.px(fx + Math.round(Math.cos(ang) * r), fy + Math.round(Math.sin(ang) * r), 2, 2, '#e2e8f0');
+        }
+        for (let g = 0; g < 10; g++) {
+          const ang = t * 0.6 + (g * Math.PI) / 5;
+          const gx = fx + Math.round(Math.cos(ang) * r);
+          const gy = fy + Math.round(Math.sin(ang) * r);
+          for (let s = 3; s < r; s += 3) {
+            this.px(fx + Math.round(Math.cos(ang) * s), fy + Math.round(Math.sin(ang) * s), 1, 1, palette.accent2);
+          }
+          this.pen.glow(gx, gy + 2, 8, g % 2 === 0 ? palette.accent : palette.accent2, 0.3);
+          this.px(gx - 3, gy, 7, 7, g % 2 === 0 ? palette.accent : palette.accent2);
+          this.px(gx - 2, gy + 2, 3, 2, '#ffffff');
+        }
+        break;
+      }
+      case 'coaster': {
+        for (let x = 0; x < W; x += 2) {
+          const ty = hy - 28 - Math.floor(Math.sin(x * 0.025) * 22 + Math.cos(x * 0.012) * 10);
+          this.px(x, ty, 2, 2, palette.accent2);
+          if (x % 16 === 0) this.px(x, ty + 2, 1, hy - ty, palette.ground[1]);
+        }
+        const headX = ((t * 95) % (W + 64)) - 32;
+        for (let c = 0; c < 5; c++) {
+          const carX = headX - c * 9;
+          const cy = hy - 33 - Math.floor(Math.sin(carX * 0.025) * 22 + Math.cos(carX * 0.012) * 10);
+          this.px(carX, cy, 7, 4, c === 0 ? '#ffffff' : palette.accent);
+        }
+        break;
+      }
+      case 'carousel': {
+        const cy = hy - 30;
+        this.pen.glow(cx, cy, 40, palette.accent, 0.25);
+        this.px(cx - 36, cy - 13, 72, 5, palette.accent2);
+        this.px(cx - 39, cy - 8, 78, 5, palette.accent);
+        this.px(cx - 32, cy + 22, 64, 7, palette.ground[2]);
+        this.px(cx - 3, cy - 8, 6, 30, palette.accent2);
+        for (let h = 0; h < 6; h++) {
+          const phase = t * 2.2 + (h * Math.PI) / 3;
+          const hx = cx + Math.round(Math.sin(phase) * 26);
+          const bob = Math.round(Math.cos(t * 4 + h) * 3);
+          this.px(hx, cy - 3, 2, 25, '#ffd166');
+          this.px(hx - 3, cy + 8 + bob, 7, 5, h % 2 === 0 ? '#ffffff' : palette.accent);
+        }
+        break;
+      }
+      case 'gondola': {
+        const gx = ((t * 22) % (W + 80)) - 40;
+        const gy = hy + 10 + Math.round(Math.sin(t * 2) * 2);
+        this.pen.glow(gx - 14, gy - 6, 11, palette.accent, 0.35);
+        this.px(gx - 16, gy, 32, 4, '#0b0b12');
+        this.px(gx - 19, gy - 3, 5, 5, '#0b0b12');
+        this.px(gx + 14, gy - 5, 5, 6, '#0b0b12');
+        this.px(gx - 14, gy - 6, 3, 3, palette.accent);
+        this.px(gx + 5, gy - 10, 4, 10, '#e2e8f0');
+        break;
+      }
+      case 'neonSign': {
+        const nx = cx - 20;
+        const ny = Math.floor(H * 0.22);
+        const flicker = Math.sin(t * 11) > -0.75;
+        this.pen.glow(cx, ny + 11, 28, palette.accent, flicker ? 0.32 : 0.08);
+        this.pen.bevelBox(nx - 3, ny - 3, 46, 26, '#090910', palette.accent2, palette.accent2);
+        if (flicker) {
+          this.px(nx + 7, ny + 5, 26, 3, palette.accent);
+          this.px(nx + 10, ny + 11, 20, 3, '#ffffff');
+          this.px(nx + 13, ny + 16, 14, 2, palette.accent2);
+        }
+        break;
+      }
+      case 'vinyl': {
+        const vy = Math.floor(H * 0.44);
+        for (let b = -5; b <= 5; b++) {
+          const bh = 5 + Math.floor(Math.abs(Math.sin(t * 5 + b * 0.9)) * 22);
+          this.px(cx + b * 6, vy + 22 - bh, 4, bh, b % 2 === 0 ? palette.accent : palette.accent2);
+        }
+        const spin = Math.floor(t * 8) % 4;
+        this.pen.disc(cx, vy - 10, 11, '#111118');
+        this.pen.disc(cx, vy - 10, 4, palette.accent);
+        this.px(cx + (spin < 2 ? -6 : 5), vy - 15 + (spin % 2) * 8, 2, 2, '#ffffff');
+        break;
+      }
+      case 'fishSchool': {
+        for (let i = 0; i < 8; i++) {
+          const fx = ((t * (22 + i * 4) + i * 54) % (W + 40)) - 20;
+          const fy = Math.floor(H * (0.22 + (i % 4) * 0.14) + Math.sin(t * 3 + i) * 5);
+          const col = i % 2 === 0 ? palette.accent : palette.accent2;
+          this.px(fx, fy, 7, 3, col);
+          this.px(fx - 2, fy - 1 + (Math.floor(t * 6 + i) % 2), 2, 4, '#ffffff');
+        }
+        const mx = W - (((t * 14) % (W + 64)) - 32);
+        const my = Math.floor(H * 0.36 + Math.sin(t * 1.6) * 7);
+        this.px(mx - 10, my, 20, 4, palette.ground[2]);
+        this.px(mx - 3, my - 3, 8, 10, palette.ground[2]);
+        this.px(mx + 10, my + 1, 10, 2, palette.ground[2]);
+        break;
+      }
+      case 'balloonCart': {
+        const bx = cx - 44;
+        const by = hy - 22;
+        const colors = [palette.accent, palette.accent2, '#ffffff', '#ff595e', '#8ac926'];
+        for (let i = 0; i < 5; i++) {
+          const sway = Math.round(Math.sin(t * 2 + i) * 3);
+          const px0 = bx + (i - 2) * 6 + sway;
+          const py0 = by - 22 - (i % 2) * 6;
+          this.px(px0, py0 + 6, 1, 16, '#cbd5e1');
+          this.pen.disc(px0, py0 + 2, 4, colors[i]);
+          this.px(px0 - 1, py0, 2, 2, '#ffffff');
+        }
+        break;
+      }
+      case 'parade': {
+        for (let f = 0; f < 3; f++) {
+          const fx = ((t * 30 + f * 105) % (W + 130)) - 65;
+          const fy = hy - 14;
+          this.pen.glow(fx + 20, fy + 3, 18, palette.accent, 0.25);
+          this.pen.bevelBox(fx, fy, 38, 11, f % 2 === 0 ? palette.accent : palette.accent2, '#ffffff', '#090910');
+          this.px(fx + 6, fy - 8, 22, 8, '#ffffff');
+          this.pen.disc(fx + 8, fy + 12, 3, '#0b0b12');
+          this.pen.disc(fx + 30, fy + 12, 3, '#0b0b12');
+        }
+        break;
+      }
+      case 'clockwork': {
+        const cy = Math.floor(H * 0.4);
+        this.pen.glow(cx, cy, 26, palette.accent2, 0.26);
+        this.pen.disc(cx, cy, 16, palette.ground[2]);
+        this.pen.disc(cx, cy, 13, palette.accent2);
+        const minA = t * 1.4;
+        const hrA = t * 0.25;
+        for (let r = 1; r <= 10; r++) {
+          this.px(cx + Math.round(Math.cos(minA) * r), cy + Math.round(Math.sin(minA) * r), 2, 2, '#0b0b12');
+          if (r <= 6) this.px(cx + Math.round(Math.cos(hrA) * r), cy + Math.round(Math.sin(hrA) * r), 2, 2, '#0b0b12');
+        }
+        const pend = Math.round(Math.sin(t * 2.5) * 10);
+        this.px(cx + pend, cy + 28, 4, 4, palette.accent);
+        break;
+      }
+      case 'butterflyGarden': {
+        for (let i = 0; i < 8; i++) {
+          const bx = Math.floor(cx + Math.sin(t * (0.9 + i * 0.15) + i * 2) * (W * 0.34));
+          const by = Math.floor(H * 0.45 + Math.cos(t * 1.8 + i) * 26);
+          const wing = Math.floor(t * 14 + i) % 2;
+          const col = i % 2 === 0 ? palette.accent : palette.accent2;
+          this.px(bx, by, 2, 3, '#0b0b12');
+          this.px(bx - 3, by - wing * 2, 3, 3, col);
+          this.px(bx + 2, by - wing * 2, 3, 3, col);
+        }
+        break;
+      }
+      case 'fountain': {
+        const fy = hy - 3;
+        this.pen.bevelBox(cx - 22, fy - 5, 44, 8, palette.ground[2], '#ffffff', '#090910');
+        this.px(cx - 6, fy - 19, 12, 14, palette.ground[1]);
+        this.pen.glow(cx, fy - 19, 18, palette.accent, 0.25);
+        for (let d = 0; d < 20; d++) {
+          const prog = (t * 1.5 + d * 0.14) % 1;
+          const dir = d % 2 === 0 ? 1 : -1;
+          const dx = Math.round(dir * prog * (13 + (d % 4) * 5));
+          const dy = Math.round(-Math.sin(prog * Math.PI) * 28);
+          this.px(cx + dx, fy - 19 + dy, 2, 2, d % 3 === 0 ? '#ffffff' : palette.accent);
+        }
+        break;
+      }
+    }
+  }
+
+  drawFireworksBurst() {
+    const { palette } = this.theme;
+    const W = this.W;
+    const H = this.H;
+    const t = this.time;
+    const bursts = [
+      { x: 0.22, y: 0.20, offset: 0 },
+      { x: 0.52, y: 0.15, offset: 0.42 },
+      { x: 0.78, y: 0.22, offset: 0.84 },
+      { x: 0.36, y: 0.26, offset: 1.15 }
+    ];
+    bursts.forEach((b, bi) => {
+      const cycle = (t * 0.65 + b.offset) % 1.5;
+      const cx0 = Math.floor(W * b.x);
+      const cy0 = Math.floor(H * b.y);
+      if (cycle < 0.32) {
+        const ry = Math.floor(H * 0.62 - (cycle / 0.32) * (H * 0.62 - cy0));
+        this.px(cx0, ry, 2, 4, '#ffffff');
+        this.px(cx0, ry + 4, 2, 3, palette.accent);
+      } else if (cycle < 1.25) {
+        const exp = (cycle - 0.32) / 0.93;
+        const r = exp * 32;
+        const fade = Math.max(0, 1 - exp * 0.85);
+        const col = bi % 2 === 0 ? palette.accent : palette.accent2;
+        if (exp < 0.25) this.pen.glow(cx0, cy0, 22, '#ffffff', 0.35);
+        for (let k = 0; k < 18; k++) {
+          const a = (k / 18) * Math.PI * 2;
+          const px0 = Math.round(cx0 + Math.cos(a) * r);
+          const py0 = Math.round(cy0 + Math.sin(a) * r + exp * exp * 10);
+          const spark = k % 3 === 0 ? '#ffffff' : col;
+          this.px(px0, py0, 2, 2, rgba(spark, fade));
+          this.px(Math.round(cx0 + Math.cos(a) * (r * 0.62)), Math.round(cy0 + Math.sin(a) * (r * 0.62) + exp * exp * 7), 1, 1, rgba(col, fade * 0.7));
+        }
+      }
+    });
+  }
+
+  drawFx() {
+    const { fx, palette, scene } = this.theme;
+    // Indoor rooms & cafes keep weather outside their windows
+    if ((scene === 'cafeInterior' || scene === 'roomScene') && (fx === 'rain' || fx === 'snow')) return;
+
+    const W = this.W;
+    const H = this.H;
+    const t = this.time;
+    const pCols = palette.particle;
+
+    if (fx === 'fireworks') {
+      this.drawFireworksBurst();
+      return;
+    }
+
+    if (fx === 'buntingLights') {
+      for (let x = 6; x < W - 6; x += 12) {
+        const sag = Math.floor(Math.sin((x / W) * Math.PI * 3) * 6 + 11);
+        const on = Math.floor(t * 4 + x) % 3 !== 0;
+        const col = (x / 12) % 2 === 0 ? palette.accent : palette.accent2;
+        if (on) this.pen.glow(x, sag, 6, col, 0.24);
+        this.px(x, sag, 2, 2, on ? col : '#ffffff');
+      }
+      return;
+    }
+
+    if (fx === 'sunbeams') {
+      for (let b = 0; b < 5; b++) {
+        const bx = Math.floor(W * (0.1 + b * 0.2) + Math.sin(t * 0.5 + b) * 6);
+        const col = pCols[b % pCols.length];
+        for (let y = 0; y < H * 0.72; y += 3) {
+          this.px(bx + Math.floor(y * 0.35), y, 5, 2, rgba(col, 0.14));
+        }
+      }
+      return;
+    }
+
+    if (fx === 'sparkles') {
+      for (let i = 0; i < 36; i++) {
+        const sx = Math.floor(hash(i * 17.1) * W);
+        const sy = Math.floor(hash(i * 31.4) * (H * 0.8));
+        const pulse = Math.sin(t * 4.2 + i * 1.3);
+        if (pulse > 0.3) {
+          const col = pCols[i % pCols.length];
+          this.px(sx, sy, 2, 2, '#ffffff');
+          if (pulse > 0.72) {
+            this.px(sx - 2, sy, 5, 1, col);
+            this.px(sx, sy - 2, 1, 5, col);
+          }
+        }
+      }
+      return;
+    }
+
+    if (fx === 'stars') {
+      for (let i = 0; i < 56; i++) {
+        const sx = Math.floor(hash(i * 11.3) * W);
+        const sy = Math.floor(hash(i * 23.7) * (H * 0.62));
+        if (Math.sin(t * 2.8 + i) > 0.15) {
+          const col = pCols[i % pCols.length];
+          this.px(sx, sy, 1, 1, col);
+          if (i % 9 === 0 && Math.sin(t * 2.8 + i) > 0.75) {
+            this.px(sx - 1, sy, 3, 1, rgba(col, 0.6));
+            this.px(sx, sy - 1, 1, 3, rgba(col, 0.6));
+          }
+        }
+      }
+      return;
+    }
+
+    if (fx === 'lightning') {
+      if (Math.sin(t * 5.3) > 0.94) {
+        let bx = Math.floor(hash(Math.floor(t * 10)) * W * 0.6 + W * 0.2);
+        for (let by = 0; by < H * 0.65; by += 3) {
+          this.px(bx, by, 2, 3, '#ffffff');
+          bx += Math.round((hash(by + t) - 0.5) * 8);
+        }
+      }
+      return;
+    }
+
+    if (fx === 'fog') {
+      for (let i = 0; i < 6; i++) {
+        const fy = Math.floor(H * (0.42 + i * 0.07));
+        const fx0 = ((t * (8 + i * 2) + i * 50) % (W + 110)) - 110;
+        this.px(fx0, fy, 96, 3, rgba(pCols[i % pCols.length], 0.26));
+      }
+      return;
+    }
+
+    this.particles.forEach((p, idx) => {
+      const col = pCols[idx % pCols.length];
+      const spd = p.speed * p.depth;
+      if (fx === 'rain') {
+        const rx = (p.x + t * 34 * spd) % W;
+        const ry = (p.y + t * 145 * spd) % H;
+        this.px(rx, ry, 1, p.depth > 0.8 ? 6 : 3, rgba(col, p.depth > 0.8 ? 0.72 : 0.4));
+      } else if (fx === 'snow') {
+        const sx = (p.x + Math.sin(t * 1.4 + p.phase) * 12 + W) % W;
+        const sy = (p.y + t * 22 * spd) % H;
+        this.px(sx, sy, p.size, p.size, rgba(col, 0.85));
+      } else if (fx === 'fireflies') {
+        const fx0 = (p.x + Math.sin(t * 0.8 + p.phase) * 20 + W) % W;
+        const fy0 = (p.y + Math.cos(t * 1.1 + p.phase) * 14 + H) % H;
+        const g = Math.sin(t * 4 + p.phase);
+        if (g > -0.15) {
+          this.px(fx0, fy0, p.size, p.size, col);
+          if (g > 0.65) this.pen.glow(fx0, fy0, 3, col, 0.25);
+        }
+      } else if (fx === 'petals') {
+        const px0 = (p.x + t * 22 * spd + Math.sin(t * 2 + p.phase) * 8) % W;
+        const py0 = (p.y + t * 28 * spd) % H;
+        this.px(px0, py0, 2, 2, col);
+      } else if (fx === 'embers') {
+        const ex = (p.x + Math.sin(t * 2 + p.phase) * 7 + W) % W;
+        const ey = H - ((p.y + t * 36 * spd) % H);
+        this.px(ex, ey, p.size, p.size, col);
+      } else if (fx === 'matrix') {
+        const mx = Math.floor(p.x / 5) * 5;
+        const my = (p.y + t * 58 * spd) % H;
+        this.px(mx, my, 2, 4, col);
+        this.px(mx, (my - 5 + H) % H, 2, 2, palette.accent2);
+      } else if (fx === 'bubbles') {
+        const bx = (p.x + Math.sin(t * 1.5 + p.phase) * 6 + W) % W;
+        const by = H - ((p.y + t * 20 * spd) % H);
+        this.px(bx, by, p.size + 1, p.size + 1, rgba(col, 0.7));
+      } else if (fx === 'confetti') {
+        const cx = (p.x + Math.sin(t * 3 + p.phase) * 14 + W) % W;
+        const cy = (p.y + t * 38 * spd) % H;
+        this.px(cx, cy, 2, 2, col);
+      } else if (fx === 'shootingStars') {
+        if (idx < 6) {
+          const prog = (t * 0.55 + idx * 0.23) % 1.8;
+          if (prog < 1) {
+            const sx = Math.floor(prog * W);
+            const sy = Math.floor(idx * 18 + prog * 52);
+            this.px(sx, sy, 2, 2, '#ffffff');
+            this.px(sx - 5, sy - 2, 5, 1, col);
+          }
+        } else if (idx % 2 === 0 && Math.sin(t * 2 + idx) > 0) {
+          this.px(p.x, p.y * 0.6, 1, 1, col);
+        }
+      } else if (fx === 'steamMotes') {
+        const mx = (p.x + Math.sin(t * 0.9 + p.phase) * 10 + W) % W;
+        const my = H - ((p.y + t * 11 * spd) % H);
+        if (Math.sin(t * 2 + p.phase) > -0.25) {
+          this.px(mx, my, 1, 1, rgba(col, 0.7));
+        }
+      }
+    });
+  }
+
+  drawWaterReflection() {
+    if (!this.theme.water || this.theme.scene === 'cafeInterior' || this.theme.scene === 'stadiumInterior' || this.theme.scene === 'roomScene') return;
+    const W = this.W;
+    const H = this.H;
+    const hy = Math.floor(H * 0.66);
+    const waterH = H - hy;
+
+    const src = this.bctx.getImageData(0, 0, W, hy);
+    const dst = this.bctx.createImageData(W, waterH);
+    const tint = hexToRgb(this.theme.palette.ground[0]);
+    const spec = hexToRgb(this.theme.palette.accent);
+
+    for (let y = 0; y < waterH; y++) {
+      const mirrorY = Math.max(0, hy - 1 - Math.floor((y / waterH) * (hy * 0.82)));
+      const shift = Math.round(Math.sin(y * 0.34 + this.time * 4.0) * (1 + y * 0.04));
+      for (let x = 0; x < W; x++) {
+        const sx = (x + shift + W) % W;
+        const sOff = (mirrorY * W + sx) * 4;
+        const dOff = (y * W + x) * 4;
+        const isGlint = (y + Math.floor(this.time * 5)) % 9 === 0 && hash(x * 0.7 + y) > 0.92;
+        const r = Math.round(src.data[sOff] * 0.72 + tint[0] * 0.28);
+        const g = Math.round(src.data[sOff + 1] * 0.72 + tint[1] * 0.28);
+        const b = Math.round(src.data[sOff + 2] * 0.72 + tint[2] * 0.28);
+        dst.data[dOff] = isGlint ? Math.min(255, Math.round(r * 0.5 + spec[0] * 0.5)) : r;
+        dst.data[dOff + 1] = isGlint ? Math.min(255, Math.round(g * 0.5 + spec[1] * 0.5)) : g;
+        dst.data[dOff + 2] = isGlint ? Math.min(255, Math.round(b * 0.5 + spec[2] * 0.5)) : b;
+        dst.data[dOff + 3] = 255;
+      }
+    }
+    this.bctx.putImageData(dst, 0, hy);
+  }
+
+  drawEnvironmentLife(pass) {
+    const scene = this.theme.scene;
+    const indoor = ['cafeInterior', 'stadiumInterior', 'roomScene', 'fairExtra', 'disneyInterior', 'library', 'greenhouse', 'aquarium', 'space', 'cinema', 'diner', 'ramen'];
+    if (indoor.includes(scene)) return;
+
+    const id = this.theme.id || this.theme.worldIndex || 1;
+    const t = this.time;
+    const W = this.W;
+    const H = this.H;
+    const hy = this.horizonY();
+    const { palette } = this.theme;
+    const skyH = Math.max(28, hy - 8);
+
+    if (pass === 'sky') {
+      const birds = 6 + (id % 5);
+      for (let i = 0; i < birds; i++) {
+        const dir = (id + i) % 2 === 0 ? 1 : -1;
+        const speed = 16 + (i % 4) * 6 + (id % 3);
+        const span = W + 50;
+        const raw = (t * speed + i * 53 + id * 17) % span;
+        const x = dir > 0 ? raw - 24 : W - (raw - 24);
+        const y = 8 + ((i * 13 + id * 7) % skyH);
+        const flap = Math.sin(t * 11 + i * 1.7) > 0 ? -2 : 1;
+        this.px(x, y, 2, 1, '#14141c');
+        this.px(x - 3, y + flap, 3, 1, '#14141c');
+        this.px(x + 2, y + flap, 3, 1, '#14141c');
+      }
+      if (scene === 'mountains' || scene === 'arctic' || scene === 'village') {
+        const p = (t * 0.07 + (id % 5) * 0.08) % 1;
+        const cx = 24 + p * (W - 48);
+        const cy = hy - 30 - Math.sin(p * Math.PI) * 12;
+        this.px(24, hy - 30, W - 48, 1, rgba('#ffffff', 0.28));
+        this.pen.bevelBox(cx, cy, 8, 5, palette.accent, '#ffffff', '#090910');
+      }
+      if (scene === 'desert') {
+        const tx = ((t * 20 + id * 11) % (W + 36)) - 18;
+        const hop = Math.round(Math.abs(Math.sin(t * 5)) * 3);
+        this.px(tx, hy - 6 - hop, 6, 3, palette.ground[1]);
+        this.px(tx + 5, hy - 8 - hop, 3, 2, palette.ground[2]);
+      }
+      return;
+    }
+
+    if (scene === 'ocean' || scene === 'lighthouse' || scene === 'boardwalk' || scene === 'island' || scene === 'venice') {
+      for (let b = 0; b < 3; b++) {
+        const bx = ((t * (5 + b * 2) + b * 97 + id * 9) % (W + 40)) - 20;
+        const by = hy + 6 + b * 7;
+        this.px(bx, by, 9, 2, mixHex(palette.accent2, '#ffffff', 0.35));
+        this.px(bx + 4, by - 7, 1, 7, '#f8fafc');
+        const sail = Math.round(Math.sin(t * 2 + b) * 2);
+        this.px(bx + 5, by - 6 + sail, 6, 5, palette.accent);
+      }
+      for (let y = hy + 2; y < H; y += 6) {
+        const shift = Math.round(Math.sin(t * 2.2 + y * 0.25) * 5);
+        for (let x = shift; x < W; x += 16) this.px((x + W) % W, y, 5, 1, rgba('#ffffff', 0.26));
+      }
+    }
+
+    if (scene === 'forest' || scene === 'sakura' || scene === 'temple' || scene === 'meadow' || scene === 'treehouse') {
+      const leaf = scene === 'sakura' || scene === 'temple' ? palette.accent : mixHex(palette.accent2, '#d4a373', 0.45);
+      const count = 16 + (id % 6);
+      for (let i = 0; i < count; i++) {
+        const lx = (hash(i * 4.1 + id) * W + t * (7 + (i % 5) * 3)) % W;
+        const ly = (t * (10 + (i % 6)) + hash(i * 2.2 + id) * H) % H;
+        const sway = Math.round(Math.sin(t * 2.4 + i) * 3);
+        this.px(lx + sway, ly, 2, 2, leaf);
+      }
+    }
+
+    if (scene === 'city' || scene === 'cybergrid' || scene === 'paris' || scene === 'station') {
+      for (let c = 0; c < 5; c++) {
+        const dir = (c + id) % 2 === 0 ? 1 : -1;
+        const raw = (t * (34 + c * 7) + c * 64) % (W + 48);
+        const cx = dir > 0 ? raw - 24 : W - (raw - 24);
+        const cy = hy + 4 + (c % 3) * 4;
+        this.px(cx, cy, 12, 3, c % 2 === 0 ? palette.accent : palette.accent2);
+        this.px(cx + (dir > 0 ? 10 : 0), cy, 2, 2, '#fef08a');
+      }
+    }
+
+    if (scene === 'meadow' || scene === 'village' || scene === 'fairground' || scene === 'boardwalk') {
+      const fx = 10 + (id % 5) * 8;
+      this.px(fx, hy - 26, 1, 26, '#3b2318');
+      const wave = Math.round(Math.sin(t * 4.2) * 2);
+      this.px(fx + 1, hy - 26 + wave, 9, 5, palette.accent);
+      this.px(fx + 1, hy - 21 + wave, 6, 3, palette.accent2);
+    }
+
+    if (scene === 'forest' || scene === 'meadow') {
+      for (let i = 0; i < 8; i++) {
+        const bx = (hash(i * 8.3 + id) * W + Math.sin(t * 1.4 + i) * 10 + W) % W;
+        const by = hy + 8 + (hash(i * 5.5 + id) * (H - hy - 16));
+        const wing = Math.floor(t * 12 + i) % 2;
+        this.px(bx, by, 2, 2, palette.accent);
+        this.px(bx - 2, by - wing, 2, 2, palette.accent2);
+      }
+    }
+  }
+
+  // Draw the current scene into the low-res buffer (no transition, no upscale)
+  renderScene() {
+    if (!this.theme) return;
+    this.drawSkyCached();
+    this.drawCelestial();
+    this.drawClouds();
+    this.drawBackdrop();
+    this.drawEnvironmentLife('sky');
+    if (this.theme.sprite !== 'koi') {
+      this.drawSprite();
+      this.drawWaterReflection();
+    } else {
+      this.drawWaterReflection();
+      this.drawSprite();
+    }
+    this.drawEnvironmentLife('ground');
+    this.drawFx();
+  }
+
+  render() {
+    if (!this.theme) return;
+    this.renderScene();
+    this.applyTransition();
+    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.drawImage(this.buf, 0, 0, this.canvas.width, this.canvas.height);
+    this.hasRendered = true;
+  }
+}
