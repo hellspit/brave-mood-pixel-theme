@@ -1,6 +1,7 @@
 import { MOODS } from './themes.js';
 import { PixelPen, hexToRgb, mixHex, rgba, hash, isNightTheme } from './pixelHelpers.js';
 import { CafeSimulation } from './cafeLayouts.js';
+import { fontSupports, renderPixelText } from './pixelFont.js';
 import { renderDisneyInterior, renderStadiumInterior } from './interiors.js';
 import { renderRoomScene, renderCityScene, renderFairExtra } from './roomsAndCities.js';
 
@@ -1857,7 +1858,45 @@ export class PixelEngine {
     const m = this.margin;
     this.ctx.imageSmoothingEnabled = false;
     this.ctx.drawImage(this.buf, m, m, this.W - m * 2, this.H - m * 2, 0, 0, this.canvas.width, this.canvas.height);
+    if (this.glowOn !== false) this.applyGlow();
     this.hasRendered = true;
+  }
+
+  setGlow(on) {
+    this.glowOn = !!on;
+  }
+
+  // Soft bloom: bright pixels (lamps, windows, moon, neon, sparks) bleed a gentle halo of light.
+  // Done on a small copy of the frame, then laid over the full-size picture with "screen".
+  applyGlow() {
+    const m = this.margin;
+    const sw = this.W - m * 2;
+    const sh = this.H - m * 2;
+    const gw = Math.max(32, Math.round(sw / 3));
+    const gh = Math.max(18, Math.round(sh / 3));
+    if (!this.glowCanvas || this.glowCanvas.width !== gw || this.glowCanvas.height !== gh) {
+      this.glowCanvas = document.createElement('canvas');
+      this.glowCanvas.width = gw;
+      this.glowCanvas.height = gh;
+      this.glowCtx = this.glowCanvas.getContext('2d');
+    }
+    const g = this.glowCtx;
+    g.clearRect(0, 0, gw, gh);
+    // keep only the brightest parts, then soften them
+    g.filter = 'brightness(0.82) contrast(4.2) saturate(1.25) blur(1.6px)';
+    g.imageSmoothingEnabled = true;
+    g.drawImage(this.buf, m, m, sw, sh, 0, 0, gw, gh);
+    g.filter = 'none';
+    const target = this.isNight ? 0.5 : 0.16;
+    this.glowLevel = this.glowLevel === undefined ? target : this.glowLevel + (target - this.glowLevel) * 0.05;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = this.glowLevel;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.glowCanvas, 0, 0, this.canvas.width, this.canvas.height);
+    ctx.restore();
   }
 
   // ---------- Parallax ----------
@@ -2152,6 +2191,13 @@ export class PixelEngine {
     const key = `${fontPx}|${color}|${outline}|${text}`;
     const hit = this.textCache.get(key);
     if (hit) return hit;
+    if (fontSupports(text)) {
+      // Hand-made pixel font: crisp at every size
+      const sprite = renderPixelText(text, { color, outline, pad: 2 });
+      if (this.textCache.size > 80) this.textCache.delete(this.textCache.keys().next().value);
+      this.textCache.set(key, sprite);
+      return sprite;
+    }
     const c = document.createElement('canvas');
     const ctx = c.getContext('2d', { willReadFrequently: true });
     const font = `bold ${fontPx}px 'Cascadia Mono', 'Consolas', 'Nirmala UI', 'Courier New', monospace`;
@@ -2246,6 +2292,11 @@ export class PixelEngine {
     if (cat === 'fairs' || ['fairground', 'fairExtra', 'boardwalk', 'disneyInterior'].includes(sc)) return 'banner';
     if (th.water) return 'reflection';
     return 'banner';
+  }
+
+  // Lyrics stay in the middle 60% of the screen so they never touch the clock or the Sidebar button
+  lyricMaxW(extra) {
+    return Math.min(Math.round(this.W * 0.6) - 14, this.W - this.margin * 2 - extra);
   }
 
   // Size of wrapped lyric rows
@@ -2349,7 +2400,7 @@ export class PixelEngine {
     const pal = this.theme.palette;
     const px = 9;
     const m = this.margin;
-    const rows = this.wrapLyric(text, px, this.W - m * 2 - 40);
+    const rows = this.wrapLyric(text, px, this.lyricMaxW(40));
     const { w, h } = this.measureRows(rows, px);
     const bw = w + 12;
     const bh = h + 8;
@@ -2382,7 +2433,7 @@ export class PixelEngine {
   lyric_chalk(text, fill, age, info) {
     const m = this.margin;
     const px = 9;
-    const rows = this.wrapLyric(text, px, this.W - m * 2 - 50);
+    const rows = this.wrapLyric(text, px, this.lyricMaxW(50));
     const { w, h } = this.measureRows(rows, px);
     const title = String(info.title || '').replace(/\s*[([].*$/, '').slice(0, 26);
     const bw = Math.max(w, title.length * 4.5) + 18;
@@ -2422,7 +2473,7 @@ export class PixelEngine {
   lyric_scoreboard(text, fill, age, info) {
     const m = this.margin;
     const px = 9;
-    const rows = this.wrapLyric(text, px, this.W - m * 2 - 70);
+    const rows = this.wrapLyric(text, px, this.lyricMaxW(70));
     const { w, h } = this.measureRows(rows, px);
     const bw = Math.max(w + 44, Math.round(this.W * 0.5));
     const bh = h + 12;
@@ -2459,11 +2510,11 @@ export class PixelEngine {
     const pal = this.theme.palette;
     const t = this.realTime;
     const px = 9;
-    const rows = this.wrapLyric(text, px, this.W - m * 2 - 90);
+    const rows = this.wrapLyric(text, px, this.lyricMaxW(90));
     const { w, h } = this.measureRows(rows, px);
     const bw = w + 10;
     const bh = h + 6;
-    const drift = Math.sin(t * 0.18) * this.W * 0.08;
+    const drift = Math.sin(t * 0.18) * this.W * 0.03;
     const planeX = Math.round(this.W / 2 - (bw + 26) / 2 + drift);
     const planeY = Math.round(m + 30 + Math.sin(t * 0.7) * 2);
     const bx = planeX + 22;
@@ -2508,7 +2559,7 @@ export class PixelEngine {
     const pal = this.theme.palette;
     const t = this.realTime;
     const px = 9;
-    const rows = this.wrapLyric(text, px, this.W - m * 2 - 30);
+    const rows = this.wrapLyric(text, px, this.lyricMaxW(30));
     const { h } = this.measureRows(rows, px);
     const hy = this.horizonY();
     const y = Math.round(Math.min(this.H - m - 16 - h, hy + (this.H - m - hy) * 0.35));
@@ -2538,7 +2589,7 @@ export class PixelEngine {
     const m = this.margin;
     const pal = this.theme.palette;
     const px = 9;
-    const rows = this.wrapLyric(text, px, this.W - m * 2 - 60);
+    const rows = this.wrapLyric(text, px, this.lyricMaxW(60));
     const { w, h } = this.measureRows(rows, px);
     const sw = w + 12;
     const sh = h + 10;

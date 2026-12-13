@@ -16,6 +16,8 @@ export const DEFAULT_SETTINGS = {
   clickFx: true,       // click the scene for fireworks / ripples / birds / sparkles
   cursorLight: true,   // pixel lantern follows the mouse in night scenes
   parallax: true,      // layers shift slightly with the mouse
+  glow: true,          // soft glow around lights
+  pixelCursor: true,   // pixel-art mouse cursor in the scene's colours
   sound: false,        // procedural ambient sound (off by default)
   volume: 0.5,         // ambient sound volume 0..1
   music: false,        // Spotify auto-music for the scene & time of day

@@ -4,6 +4,7 @@ import { PixelEngine } from './src/pixelEngine.js';
 import { loadSettings, onSettingsChange, saveSettings } from './src/storage.js';
 import { exportBraveBrowserThemeZip } from './src/themeExporter.js';
 import { hexToRgb } from './src/pixelHelpers.js';
+import { fontSupports, renderPixelText } from './src/pixelFont.js';
 import { Spotify, getRedirectUrl } from './src/spotify.js';
 import { VIBES, TIMES, vibeFor, timeOfDay, musicQuery } from './src/music.js';
 import { getLyrics } from './src/lyrics.js';
@@ -208,6 +209,20 @@ const CLOCK_FONT = "'Cascadia Mono', 'Consolas', 'Courier New', monospace";
 
 // Draw text small, snap it to hard pixels with a 1px drop shadow, then scale it up crisply
 function drawPixelText(canvas, text, fontPx, scale, color, shadow) {
+  if (fontSupports(text)) {
+    // Hand-made pixel font, scaled up by whole pixels so every dot stays square
+    const sprite = renderPixelText(text, { color, shadow, pad: 0 });
+    const k = Math.max(1, Math.round((scale * fontPx) / 9));
+    canvas.width = sprite.width;
+    canvas.height = sprite.height;
+    const c = canvas.getContext('2d');
+    c.clearRect(0, 0, sprite.width, sprite.height);
+    c.drawImage(sprite, 0, 0);
+    canvas.style.width = `${sprite.width * k}px`;
+    canvas.style.height = `${sprite.height * k}px`;
+    canvas.setAttribute('aria-label', text);
+    return;
+  }
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.font = `bold ${fontPx}px ${CLOCK_FONT}`;
   const w = Math.ceil(ctx.measureText(text).width) + 2;
@@ -310,6 +325,8 @@ function applyDisplaySettings(s) {
     b.classList.toggle('active', on);
   });
   engine.setParallax(s.parallax);
+  engine.setGlow(s.glow);
+  updatePixelCursor(getActiveTheme().palette);
   engine.setCursorLight(s.cursorLight);
   engine.setLyricMode(s.lyricsStyle);
   lyricsStyleSelect.value = s.lyricsStyle || 'auto';
@@ -710,7 +727,79 @@ function applySpeed(value) {
   speedValueEl.textContent = formatSpeed(n);
 }
 
+// ---------- Pixel mouse cursor (drawn in the scene's colours) ----------
+const CURSOR_ARROW = [
+  'X...........',
+  'XX..........',
+  'XOX.........',
+  'XOOX........',
+  'XOOOX.......',
+  'XOOOOX......',
+  'XOOOOOX.....',
+  'XOOOOOOX....',
+  'XOOOOOOOX...',
+  'XOOOOOOOOX..',
+  'XOOOOOXXXXX.',
+  'XOOXOOX.....',
+  'XOX.XOOX....',
+  'XX..XOOX....',
+  'X....XOOX...',
+  '.....XOOX...',
+  '......XX....'
+];
+const CURSOR_HAND = [
+  '.....XX.........',
+  '....XOOX........',
+  '....XOOX........',
+  '....XOOX........',
+  '....XOOXXX......',
+  '....XOOXOOXXX...',
+  '....XOOXOOXOOXX.',
+  '.XX.XOOXOOXOOXOX',
+  'XOOXXOOOOOOOOXOX',
+  'XOOOXOOOOOOOOOOX',
+  '.XOOOOOOOOOOOOOX',
+  '..XOOOOOOOOOOOOX',
+  '..XOOOOOOOOOOOX.',
+  '...XOOOOOOOOOOX.',
+  '....XAAAAAAAAX..',
+  '.....XAAAAAAAX..',
+  '.....XXXXXXXXX..'
+];
+let lastCursorKey = '';
+
+function cursorUrl(rows, colors, scale = 1) {
+  const c = document.createElement('canvas');
+  c.width = rows[0].length * scale;
+  c.height = rows.length * scale;
+  const ctx = c.getContext('2d');
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      const col = colors[row[x]];
+      if (!col) continue;
+      ctx.fillStyle = col;
+      ctx.fillRect(x * scale, y * scale, scale, scale);
+    }
+  });
+  return c.toDataURL('image/png');
+}
+
+function updatePixelCursor(palette) {
+  const on = !!(currentSettings && currentSettings.pixelCursor);
+  document.body.classList.toggle('pixel-cursor', on);
+  if (!on) return;
+  const outline = palette.ground[palette.ground.length - 1];
+  const key = `${palette.uiText}|${palette.accent}|${outline}`;
+  if (key === lastCursorKey) return;
+  lastCursorKey = key;
+  const colors = { X: outline, O: palette.uiText, A: palette.accent };
+  const root = document.documentElement.style;
+  root.setProperty('--cursor-arrow', `url(${cursorUrl(CURSOR_ARROW, colors)}) 0 0, auto`);
+  root.setProperty('--cursor-hand', `url(${cursorUrl(CURSOR_HAND, colors)}) 6 0, pointer`);
+}
+
 function applyThemeToUI(theme, settings) {
+  updatePixelCursor(theme.palette);
   const root = document.documentElement.style;
   root.setProperty('--accent', theme.palette.accent);
   root.setProperty('--accent2', theme.palette.accent2);

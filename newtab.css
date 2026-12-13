@@ -947,7 +947,7 @@ body.sidebar-open .sound-toggle {
 .now-playing {
   position: fixed;
   left: 16px;
-  bottom: 30px;
+  bottom: 64px; /* sits above the song trail so the walker is never hidden */
   z-index: 20;
   display: flex;
   align-items: center;
@@ -1167,4 +1167,27 @@ a.mini-btn {
 .key-hint {
   opacity: 0.55;
   font-size: 9px;
+}
+
+/* ---------- Pixel mouse cursor (images set from JS in the scene's colours) ---------- */
+body.pixel-cursor,
+body.pixel-cursor * {
+  cursor: var(--cursor-arrow, auto);
+}
+
+body.pixel-cursor a,
+body.pixel-cursor button:not(:disabled),
+body.pixel-cursor select,
+body.pixel-cursor label,
+body.pixel-cursor [role='button'],
+body.pixel-cursor input[type='range'],
+body.pixel-cursor input[type='checkbox'] {
+  cursor: var(--cursor-hand, pointer);
+}
+
+body.pixel-cursor input[type='text'],
+body.pixel-cursor input[type='search'],
+body.pixel-cursor input:not([type]),
+body.pixel-cursor textarea {
+  cursor: text;
 }

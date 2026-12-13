@@ -63,13 +63,16 @@ function tally(cycle, phase, scoreAt, scorerOf) {
   return { home: home % 10, away: away % 10 };
 }
 
-function drawScore(pen, home, away, homeCol, awayCol, label) {
-  pen.bevelBox(8, 6, 78, 18, '#0b1020', '#e2e8f0', '#020617', '#020617');
-  pen.px(12, 10, 6, 8, homeCol);
-  pen.px(40, 10, 6, 8, awayCol);
-  drawDigit(pen, 22, 9, home, '#f8fafc');
-  drawDigit(pen, 50, 9, away, '#f8fafc');
-  pen.px(70, 14, 10, 2, label);
+// Match score board: top-right, below the Sidebar button (the clock lives top-left)
+function drawScore(pen, W, home, away, homeCol, awayCol, label) {
+  const x = W - 92;
+  const y = 18;
+  pen.bevelBox(x, y, 78, 18, '#0b1020', '#e2e8f0', '#020617', '#020617');
+  pen.px(x + 4, y + 4, 6, 8, homeCol);
+  pen.px(x + 32, y + 4, 6, 8, awayCol);
+  drawDigit(pen, x + 14, y + 3, home, '#f8fafc');
+  drawDigit(pen, x + 42, y + 3, away, '#f8fafc');
+  pen.px(x + 62, y + 8, 10, 2, label);
 }
 
 function drawCrowd(pen, W, standsTop, t, ballX, energy, home, away) {
@@ -159,7 +162,7 @@ export function renderStadiumInterior(pen, theme, W, H, t) {
     const flash = script.energy >= 2 && ((bx / 28) | 0) % 2 === (Math.floor(t * 8) % 2);
     pen.px(bx + 2, pitchTop - 4, 24, 3, flash ? '#fef08a' : palette.accent);
   }
-  drawScore(pen, script.score.home, script.score.away, home, away, script.energy >= 2 ? '#fef08a' : palette.accent2);
+  drawScore(pen, W, script.score.home, script.score.away, home, away, script.energy >= 2 ? '#fef08a' : palette.accent2);
 
   if (sport === 'soccer') drawSoccer(pen, theme, W, H, t, script, home, away);
   else if (sport === 'cricket') drawCricket(pen, theme, W, H, t, script, home, away);
