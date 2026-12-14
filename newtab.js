@@ -15,6 +15,12 @@ const spotify = new Spotify();
 
 const sidebarToggle = document.getElementById('sidebar-toggle');
 const sidebarClose = document.getElementById('sidebar-close');
+const tabScenes = document.getElementById('tab-scenes');
+const tabSpotify = document.getElementById('tab-spotify');
+const tabSettings = document.getElementById('tab-settings');
+const viewScenes = document.getElementById('view-scenes');
+const viewSpotify = document.getElementById('view-spotify');
+const viewSettings = document.getElementById('view-settings');
 const leftArrowBar = document.getElementById('left-arrow-bar');
 const leftSidebarClose = document.getElementById('left-sidebar-close');
 const leftSidebarEl = document.getElementById('left-bookmarks-sidebar');
@@ -100,14 +106,29 @@ let sessionTheme = null;
 let lastClockText = '';
 let lastDay = new Date().getDay();
 
+// Sidebar tabs: Scenes · Spotify · Settings
+function setSidebarTab(tab) {
+  const active = tab === 'settings' || tab === 'spotify' ? tab : 'scenes';
+  [
+    ['scenes', tabScenes, viewScenes],
+    ['spotify', tabSpotify, viewSpotify],
+    ['settings', tabSettings, viewSettings]
+  ].forEach(([key, btn, view]) => {
+    const on = key === active;
+    view.classList.toggle('hidden', !on);
+    view.hidden = !on;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+  if (active === 'spotify' && document.body.classList.contains('sidebar-open')) refreshDevices();
+}
+
 function setSidebarOpen(open) {
   document.body.classList.toggle('sidebar-open', open);
   sidebarToggle.setAttribute('aria-expanded', String(open));
   document.getElementById('sidebar').setAttribute('aria-hidden', String(!open));
-  if (open) {
-    setTimeout(() => searchInput.focus(), 120);
-    refreshDevices();
-  }
+  if (open && !viewScenes.hidden) setTimeout(() => searchInput.focus(), 120);
+  if (open && !viewSpotify.hidden) refreshDevices();
 }
 
 function setLeftSidebarOpen(open) {
@@ -675,6 +696,7 @@ async function refreshNowPlaying() {
       const canVolume = dev.supports_volume !== false && dev.volume_percent !== null && dev.volume_percent !== undefined;
       musicVolume.disabled = !canVolume;
       if (canVolume) musicVolume.value = String(dev.volume_percent);
+      setVolumeMeter(canVolume ? dev.volume_percent : 0);
       musicVolumeValue.textContent = canVolume ? `${dev.volume_percent}%` : 'n/a';
       musicVolume.title = canVolume ? `Volume on ${dev.name}` : `${dev.name} doesn't allow volume control from here`;
     }
@@ -1205,6 +1227,9 @@ function normalizeUrl(input) {
 // Event listeners
 sidebarToggle.addEventListener('click', () => setSidebarOpen(true));
 sidebarClose.addEventListener('click', () => setSidebarOpen(false));
+tabScenes.addEventListener('click', () => setSidebarTab('scenes'));
+tabSpotify.addEventListener('click', () => setSidebarTab('spotify'));
+tabSettings.addEventListener('click', () => setSidebarTab('settings'));
 leftArrowBar.addEventListener('click', () => setLeftSidebarOpen(true));
 leftSidebarClose.addEventListener('click', () => setLeftSidebarOpen(false));
 
@@ -1460,8 +1485,15 @@ btnOpenWebPlayer.addEventListener('click', () => {
 });
 
 // Spotify volume: live while dragging, sent at most every 250ms
+// The pixel volume bar fills up to the current level
+function setVolumeMeter(pct) {
+  musicVolume.style.setProperty('--vol', `${Math.max(0, Math.min(100, Number(pct) || 0))}%`);
+}
+setVolumeMeter(musicVolume.value);
+
 function sendVolume(value) {
   musicVolumeValue.textContent = `${value}%`;
+  setVolumeMeter(value);
   clearTimeout(volumeTimer);
   volumeTimer = setTimeout(() => {
     spotify.setVolume(value).catch((e) => setMusicStatus(e.status === 403 ? 'This device doesn\u2019t allow volume control from here.' : e.message, true));

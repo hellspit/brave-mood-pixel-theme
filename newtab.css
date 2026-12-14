@@ -1191,3 +1191,201 @@ body.pixel-cursor input:not([type]),
 body.pixel-cursor textarea {
   cursor: text;
 }
+
+/* ---------- Sidebar tabs (Scenes · Spotify · Settings) ---------- */
+.sidebar-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.sidebar-tab {
+  padding: 7px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ui-text);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sidebar-tab:hover,
+.sidebar-tab:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.sidebar-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0b0b12;
+}
+
+.sidebar-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ---------- Retro Pixel Spotify Tab ---------- */
+#view-spotify {
+  gap: 12px;
+}
+
+.spotify-card {
+  gap: 7px;
+  padding: 9px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.spotify-card-head {
+  padding-bottom: 6px;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.18);
+}
+
+.spotify-card-head h2 {
+  color: var(--accent);
+  letter-spacing: 0.1em;
+}
+
+.retro-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 0 7px;
+  background: rgba(0, 0, 0, 0.52);
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.65);
+}
+
+.retro-search-box:focus-within {
+  border-color: var(--accent);
+}
+
+.retro-prompt {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
+.retro-search-box .world-search {
+  padding: 6px 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.retro-volume-row {
+  gap: 8px;
+}
+
+#view-spotify .volume-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  background-color: rgba(0, 0, 0, 0.55);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--accent) 0 4px,
+    rgba(0, 0, 0, 0.45) 4px 6px
+  );
+  background-size: var(--vol, 50%) 100%;
+  background-repeat: no-repeat;
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.65);
+  border-radius: 0;
+}
+
+#view-spotify .volume-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 16px;
+  background: var(--accent2);
+  border: 2px solid #0b0b12;
+  box-shadow: 0 0 0 1px var(--accent), 2px 2px 0 rgba(0, 0, 0, 0.75);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+#view-spotify .volume-slider:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#view-spotify .volume-slider:disabled::-webkit-slider-thumb {
+  background: var(--ui-muted);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+  cursor: default;
+}
+
+#view-spotify .mini-btn {
+  border-width: 2px;
+  border-radius: 0;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.65);
+}
+
+#view-spotify .mini-btn:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.65);
+}
+
+#view-spotify .setting-select,
+#view-spotify .world-search:not(#music-search) {
+  border-width: 2px;
+  border-radius: 0;
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.55);
+}
+
+#view-spotify .music-results {
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+#view-spotify .music-results:empty {
+  display: none;
+}
+
+#view-spotify .music-results::-webkit-scrollbar {
+  width: 5px;
+}
+
+#view-spotify .music-results::-webkit-scrollbar-thumb {
+  background: var(--ui-border);
+}
+
+#view-spotify .music-results-head {
+  padding-bottom: 2px;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.16);
+}
+
+#view-spotify .music-result {
+  padding: 4px;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.4);
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5);
+}
+
+#view-spotify .music-result:hover,
+#view-spotify .music-result:focus-visible {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+#view-spotify .music-result img {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+#view-spotify .music-status {
+  margin-top: 2px;
+}
