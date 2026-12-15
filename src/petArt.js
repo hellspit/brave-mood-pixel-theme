@@ -5,6 +5,8 @@ import { hexToRgb, mixHex } from './pixelHelpers.js';
 
 export const CELL = { w: 92, h: 80, ox: 46, oy: 70 };
 
+const MIDDLE = 17; // height pets turn around when they lean or fly a loop
+
 const darker = (c, t = 0.25) => mixHex(c, '#1a1020', t);
 const TAU = Math.PI * 2;
 const INK = '#1d1522';
@@ -119,7 +121,7 @@ function quad(b, p, s) {
       b.line([2, -leg - 2, 3, -1.2], legW, near);
       b.line([3, -1.2, 4.2, -1.2], legW, foot);
     }
-    const nod = p.act === 'groom' ? 1.5 + Math.sin(p.t * 9) : p.act === 'eat' ? Math.sin(p.t * 8) * 0.6 : p.act === 'sad' ? 3.5 : 0;
+    const nod = (p.nod || 0) + (p.act === 'groom' ? 1.5 + Math.sin(p.t * 9) : p.act === 'eat' ? Math.sin(p.t * 8) * 0.6 : p.act === 'sad' ? 3.5 : 0);
     s.head(b, 3.5, -R * 2 - s.headR * 0.95 - 2 + nod, p);
     return;
   }
@@ -154,7 +156,7 @@ function quad(b, p, s) {
     drawLeg(-L * 0.6, 0, near, foot);
     drawLeg(L * 0.5, Math.PI, near, foot);
     const reach = p.act === 'stalk' ? 3 : 0;
-    s.head(b, L * 0.78 + reach, by - s.headR * 0.85 + reach * 1.2, p);
+    s.head(b, L * 0.78 + reach, by - s.headR * 0.85 + reach * 1.2 + (p.nod || 0), p);
   });
 }
 
@@ -173,7 +175,7 @@ function cat(b, p) {
       }
     },
     tail(b2, x, y, p2, pose) {
-      const w = Math.sin(p2.t * (p2.act === 'stalk' ? 9 : 2.4)) * 3;
+      const w = p2.wag ?? Math.sin(p2.t * (p2.act === 'stalk' ? 9 : 2.4)) * 3;
       if (pose === 'sleep') b2.line([x, y, x + 2, y + 4, x + 14, y + 2], 3, C.dark);
       else if (pose === 'sit') b2.line([x, y + 1, x - 9, y + 2, x - 9 + w, y - 6], 3, C.body);
       else {
@@ -334,7 +336,7 @@ function bunny(b, p) {
     const up = alert ? 4 : 0;
     const br = sleeping ? Math.sin(p.t * 2) * 0.4 : 0;
     const hx = alert ? 4 : 7;
-    const hy = sleeping ? -8 : -14 - up + (eating ? 3 + Math.sin(p.t * 10) * 0.6 : 0);
+    const hy = sleeping ? -8 : -14 - up + (eating ? 3 + Math.sin(p.t * 10) * 0.6 : 0) + (p.nod || 0);
     const ear = p.air ? -1.15 : sleeping ? -1.5 : alert ? 0 : -0.35 + Math.sin(p.t * 1.7) * 0.08;
     [[-2.6, ear - 0.1, C.dark], [1.6, ear + 0.14, C.body]].forEach(([dx, r, c], i) => {
       b.at(hx + dx, hy - 4, r, () => {
@@ -393,7 +395,7 @@ function dino(b, p) {
     [[-12, -1.5], [-8, -6], [-5.6, -11.5], [-3, -17]].forEach(([x, y]) => b.poly([x - 2.6, y + 3, x - 2.8, y - 3, x + 2.6, y - 0.6], C.spike));
     b.el(-1, -6, 7.4, 10, C.body, 0.18);
     b.el(2.4, -4.4, 4.2, 7.4, C.light, 0.18);
-    const hy = -18 - (roar ? 1 : 0);
+    const hy = -18 - (roar ? 1 : 0) + (p.nod || 0);
     const open = roar ? 3.6 + Math.sin(p.t * 22) * 0.5 : p.mouth ? 2 : 0;
     if (open) {
       b.el(8, hy + 4 + open * 0.6, 6.4, 2.6, C.body, 0.12);
@@ -439,12 +441,13 @@ function penguin(b, p) {
     b.at(6.4, -15, flap, () => b.el(0, 5, 2, 5.6, darker(C.body, 0.28)));
     b.el(0, -11, 8, 10, C.body);
     b.el(2.2, -9.6, 5.8, 8.2, C.light);
-    b.el(0.6, -20.6, 7, 6.4, C.body);
-    b.el(3.6, -19.6, 4.6, 4.4, C.light);
+    const nod = (p.nod || 0) * 0.6; // not much of a neck
+    b.el(0.6, -20.6 + nod, 7, 6.4, C.body);
+    b.el(3.6, -19.6 + nod, 4.6, 4.4, C.light);
     b.line([-5.4, -15, 6.6, -14.6], 2.8, C.scarf);
     b.line([-4, -14, -6, -8 + Math.sin(p.t * 3)], 2.6, darker(C.scarf, 0.15));
-    eye(b, 3, -21, p);
-    b.poly([6.2, -20.4, 11.6, -18.6, 6.2, -17], C.beak);
+    eye(b, 3, -21 + nod, p);
+    b.poly([6.2, -20.4 + nod, 11.6, -18.6 + nod, 6.2, -17 + nod], C.beak);
     b.at(-5.8, -15, -flap, () => b.el(0, 5.4, 2.4, 6, darker(C.body, 0.12)));
   });
 }
@@ -469,7 +472,7 @@ function duck(b, p) {
     b.el(0, -9, 9, 6, C.body);
     b.el(2, -6.6, 6, 3, C.light);
     const hx = 6 + peck * 4;
-    const hy = sleeping ? -14 : -18 + peck * 11;
+    const hy = sleeping ? -14 : -18 + peck * 11 + (p.nod || 0);
     b.line([4, -11, hx, hy + 2], 6, C.body);
     b.el(hx, hy, 6, 5.6, C.body);
     b.line([hx - 1, hy - 5, hx - 3, hy - 8], 1.4, C.dark);
@@ -501,7 +504,7 @@ function frog(b, p) {
     });
     return;
   }
-  const puff = p.act === 'sleep' ? Math.sin(p.t * 1.6) * 0.5 : Math.max(0, Math.sin(p.t * 3.4)) * 0.8;
+  const puff = p.puff ?? (p.act === 'sleep' ? Math.sin(p.t * 1.6) * 0.5 : Math.max(0, Math.sin(p.t * 3.4)) * 0.8);
   b.el(-6, -3.4, 5.4, 3.6, C.dark, -0.3);
   b.line([-7, -1.2, -1, -1.2], 2.4, C.dark);
   b.el(0, -6.4, 9.6, 6 + puff * 0.2, C.body);
@@ -537,7 +540,7 @@ function turtle(b, p) {
     b.line([-4, -4, -5 + g * 2, -1.4], 4, C.skin);
     b.line([6, -4, 6 + g * 2, -1.4], 4, C.skin);
     const hx = 8 + 7 * out;
-    const hy = -9 - (p.act === 'look' ? 3 + Math.sin(p.t * 2) : Math.sin(p.t * 1.6) * 0.4);
+    const hy = -9 - (p.act === 'look' ? 3 + Math.sin(p.t * 2) : Math.sin(p.t * 1.6) * 0.4) + (p.nod || 0);
     b.line([8, -6, hx, hy + 1], 4.4, C.skin);
     b.el(hx + 1, hy, 5, 4.4, C.skin);
     eye(b, hx + 2, hy - 1, p);
@@ -589,7 +592,7 @@ function dragon(b, p) {
   b.el(2.6, -7.6, 4.6, 4.6, C.light, -0.3);
   wing(0, C.wing);
   const hx = 7;
-  const hy = -18;
+  const hy = -18 + (p.nod || 0);
   b.line([3, -12, hx, hy + 3], 6, C.body);
   b.line([hx - 4, hy - 4, hx - 7, hy - 9], 2.2, C.horn);
   b.line([hx, hy - 5, hx - 1.4, hy - 10], 2.2, C.horn);
@@ -674,7 +677,9 @@ export class PetSprite {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.setTransform(zoom, 0, 0, zoom, this.ox, this.oy);
-    art.draw(this.brush, pose);
+    // Leaning turns the whole pet around its middle: there is little room below the feet
+    if (pose.lean) this.brush.at(0, -MIDDLE, pose.lean, () => this.brush.at(0, MIDDLE, 0, () => art.draw(this.brush, pose)));
+    else art.draw(this.brush, pose);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 
     // Snap soft edges to whole pixels, light the top edge, shade the bottom edge, add an outline

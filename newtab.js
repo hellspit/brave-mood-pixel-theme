@@ -8,8 +8,10 @@ import { fontSupports, renderPixelText } from './src/pixelFont.js';
 import { Spotify, getRedirectUrl } from './src/spotify.js';
 import { VIBES, TIMES, vibeFor, timeOfDay, musicQuery } from './src/music.js';
 import { getLyrics } from './src/lyrics.js';
+import { getGenre, styleFor } from './src/genre.js';
 import { PETS, PetLayer, drawPetIcon } from './src/pets.js';
 import { Friendships, LEVELS } from './src/petFriends.js';
+import { STYLES } from './src/petDances.js';
 
 const canvas = document.getElementById('pixel-canvas');
 const engine = new PixelEngine(canvas);
@@ -68,6 +70,7 @@ const transitionSelect = document.getElementById('transition-select');
 const petGrid = document.getElementById('pet-grid');
 const petSizeGroup = document.getElementById('pet-size-group');
 const petFriendsList = document.getElementById('pet-friends-list');
+const petDanceInfo = document.getElementById('pet-dance-info');
 const toggleButtons = document.querySelectorAll('[data-toggle]');
 const btnSpotifyConnect = document.getElementById('btn-spotify-connect');
 const spotifySetup = document.getElementById('spotify-setup');
@@ -372,7 +375,7 @@ const petFriends = new Friendships();
 const petLayer = new PetLayer(document.getElementById('pets-canvas'), () => {
   const song = !nowPlayingEl.hidden;
   return {
-    music: song && !!playerSync && playerSync.playing,
+    ...danceScene(),
     water: !!currentSettings && !!getActiveTheme().water,
     paused: !!currentSettings && Number(currentSettings.speed) === 0,
     // While a song is showing, walk above its progress trail and beside the player box
@@ -382,6 +385,28 @@ const petLayer = new PetLayer(document.getElementById('pets-canvas'), () => {
 }, petFriends);
 petFriends.onChange = renderPetFriends;
 petFriends.load();
+
+// What the pets should dance to
+function danceScene() {
+  if (!currentSettings) return {}; // still loading
+  if (!currentSettings.petDance) return { player: 'off' };
+  if (!songId) return { player: playerState === 'playing' ? 'off' : playerState }; // a podcast
+  return { player: playerState, song: songId, ...songStyle() };
+}
+
+const songStyle = () => styleFor(genreTrackId === songId ? songGenre : null, currentVibe().vibe);
+
+function renderPetDance() {
+  if (!currentSettings) return;
+  const { pets, petDance } = currentSettings;
+  let text = '';
+  if (pets && petDance) {
+    if (!spotify.connected) text = 'Connect Spotify below and play a song.';
+    else if (playerState !== 'playing' || !songId) text = 'Waiting for a song.';
+    else text = `${STYLES[songStyle().style].label} \u00b7 ${genreTrackId === songId && songGenre ? songGenre : 'from the scene'}`;
+  }
+  petDanceInfo.textContent = text;
+}
 
 // The closest pairs among the pets that are out
 function renderPetFriends() {
@@ -455,6 +480,7 @@ function applyPetSettings(s) {
     b.classList.toggle('active', b.dataset.petSize === (s.petSize || 's'));
     b.disabled = !s.pets;
   });
+  renderPetDance();
 }
 
 // ---------- Spotify auto-music ----------
@@ -466,6 +492,9 @@ let musicTimer = null;
 let pendingMusicSwitch = false; // vibe changed: switch when the current song ends
 let musicBusy = false;
 let lastPlayer = null;
+// What Spotify last told us: 'playing', 'paused', or 'unknown' (hidden tab, song just ended, errors)
+let playerState = 'unknown';
+let songId = null; // null for podcasts: nobody dances to those
 let lastArtUrl = '';
 let playerSync = null; // { progressMs, durationMs, playing, at } for smooth progress between polls
 let volumeDragging = false;
@@ -499,6 +528,7 @@ function updateSongTime() {
   // Song finished: fetch the next one straight away
   if (playerSync.playing && songProgressMs() >= playerSync.durationMs - 300) {
     playerSync.playing = false;
+    playerState = 'unknown'; // not a pause: the next song is on its way
     setTimeout(refreshNowPlaying, 1200);
   }
 }
@@ -772,8 +802,33 @@ engine.setLyrics(() => {
   return { lines: lyricsData.lines, ms: songProgressMs() + 200, playing: playerSync.playing, title: npTitle.textContent };
 });
 
+// ---------- Genre, for the dancing pets ----------
+const GENRE_RETRY_MS = 60000;
+let genreTrackId = null;
+let songGenre = null;
+
+async function loadGenreFor(item) {
+  if (!songId || !currentSettings || !currentSettings.pets || !currentSettings.petDance) return;
+  const id = songId;
+  if (id === genreTrackId) return;
+  genreTrackId = id;
+  songGenre = null;
+  try {
+    const genre = await getGenre({ id, title: item.name, artists: (item.artists || []).map((a) => a.name) });
+    if (genreTrackId !== id) return; // song changed meanwhile
+    songGenre = genre;
+    renderPetDance();
+  } catch {
+    // Offline or told to slow down: the scene decides for now, and a later poll tries again
+    setTimeout(() => {
+      if (genreTrackId === id && !songGenre) genreTrackId = null;
+    }, GENRE_RETRY_MS);
+  }
+}
+
 async function refreshNowPlaying() {
   if (!spotify.connected || document.visibilityState !== 'visible') {
+    playerState = 'unknown';
     nowPlayingEl.hidden = true;
     return;
   }
@@ -782,6 +837,8 @@ async function refreshNowPlaying() {
     lastPlayer = st;
     const item = st && st.item;
     if (!item) {
+      playerState = 'unknown';
+      renderPetDance();
       nowPlayingEl.hidden = true;
       playerSync = null;
       setLyricsInfo('');
@@ -789,6 +846,10 @@ async function refreshNowPlaying() {
     }
     nowPlayingEl.hidden = false;
     loadLyricsFor(item);
+    playerState = st.is_playing ? 'playing' : 'paused';
+    songId = item.type === 'episode' ? null : item.id || item.uri;
+    loadGenreFor(item);
+    renderPetDance();
     playerSync = {
       progressMs: st.progress_ms || 0,
       durationMs: item.duration_ms || 1,
@@ -813,6 +874,7 @@ async function refreshNowPlaying() {
     const art = images[images.length - 1] || images[0];
     if (art) drawPixelArt(art.url);
   } catch (e) {
+    playerState = 'unknown';
     if (e.status === 401 || !spotify.connected) renderMusicUi();
   }
 }
@@ -836,6 +898,7 @@ async function toggleSetting(key) {
     setLyricsInfo('');
     if (currentSettings.lyrics) refreshNowPlaying();
   }
+  if ((key === 'petDance' || key === 'pets') && currentSettings[key]) refreshNowPlaying();
   if (key === 'music' && currentSettings.music) {
     if (!spotify.connected) setMusicStatus('Connect Spotify first.', true);
     else updateMusic(true);
@@ -1746,7 +1809,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     refreshNowPlaying();
     scheduleMusicUpdate();
-  }
+  } else playerState = 'unknown';
 });
 
 transitionSelect.addEventListener('change', async () => {

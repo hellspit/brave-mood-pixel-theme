@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS = {
   pets: true,          // pixel pets walking along the bottom of the page
   petList: ['cat', 'dog', 'dino'], // which pets are out (ids from src/pets.js)
   petSize: 's',        // 's' | 'm' | 'l'
+  petDance: true,      // pets dance while Spotify plays, in a style that fits the song
   sound: false,        // procedural ambient sound (off by default)
   volume: 0.5,         // ambient sound volume 0..1
   music: false,        // Spotify auto-music for the scene & time of day

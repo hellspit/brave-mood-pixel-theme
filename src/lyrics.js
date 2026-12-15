@@ -100,7 +100,7 @@ export function toHinglish(text) {
 }
 
 // Spotify titles often carry extras that LRCLIB doesn't: "Song - From \"Film\"", "(feat. X)", "- Remastered"
-function cleanTitle(title) {
+export function cleanTitle(title) {
   return String(title || '')
     .replace(/\s+-\s+.*$/, '')
     .replace(/\s*[([][^)\]]*[)\]]/g, '')

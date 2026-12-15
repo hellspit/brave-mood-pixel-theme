@@ -1414,6 +1414,10 @@ body.pixel-cursor #pixel-canvas.over-pet {
   color: var(--ui-muted);
 }
 
+.pet-dance-info:empty {
+  display: none;
+}
+
 .pet-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);

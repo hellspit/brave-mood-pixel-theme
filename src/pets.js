@@ -4,6 +4,7 @@ import { PetSprite, CELL } from './petArt.js';
 import { renderPixelText } from './pixelFont.js';
 import { Matchmaker } from './petMeetings.js';
 import { Friendships } from './petFriends.js';
+import { STYLES, danceMove } from './petDances.js';
 
 export const PETS = [
   { id: 'cat', name: 'Cat', desc: 'Stalks and pounces on your cursor, grooms, naps a lot' },
@@ -25,6 +26,7 @@ const SIZES = { s: 1, m: 1.3, l: 1.6 };
 const PIXEL = 2; // one pet pixel = 2 CSS pixels: much finer than the scene behind it
 const GRAVITY = 900;
 const FRAME_MS = 30; // ~30 fps is plenty for pixel art and easy on the battery
+const DANCE_ON = 10; // seconds to keep dancing when we lose track of what Spotify is doing
 const FLYERS = new Set(['dragon', 'ghost']);
 const MOUTH_OPEN = new Set(['bark', 'quack', 'meow', 'fire', 'roar', 'boo']);
 
@@ -61,6 +63,8 @@ class Pet {
     this.laneTo = 0;
     this.home = 0; // its own lane
     this.meeting = null; // set while it is acting out a meeting with another pet
+    this.move = null; // current dance move
+    this.off = { dx: 0, rise: 0, lean: 0 }; // where dancing puts it, relative to x and z
     this.start('idle', { dur: rand(0.4, 2) });
   }
 
@@ -73,8 +77,9 @@ class Pet {
   }
 
   // Begin an action. It ends after `dur` seconds or on arrival at `tx`, then runs `then` (or the brain)
-  start(act, { dur = Infinity, tx = null, tz = null, speed = 0, chase = null, stopAt = 4, then = null } = {}) {
-    Object.assign(this, { act, t: 0, dur, tx, tz, speed, chase, stopAt, then });
+  start(act, { dur = Infinity, tx = null, tz = null, speed = 0, chase = null, stopAt = 4, then = null, anchor = null, routine = 'signature' } = {}) {
+    Object.assign(this, { act, t: 0, dur, tx, tz, speed, chase, stopAt, then, routine });
+    this.anchor = anchor ?? this.x; // dance steps go back and forth around this spot
     this.emitAt = 0;
   }
 
@@ -118,7 +123,67 @@ class Pet {
     w.emit({ type: 'text', text, color, x: this.x + this.face * 10, z: this.z + 62 * w.size, lane: this.lane, vz: 16, max: 1.3 });
   }
 
+  // Dance around this spot. Passing one keeps a pet in its place in the line
+  dance(dur, { tz = null, ...options } = {}) {
+    this.start('dance', { dur, tz: this.flies ? tz ?? Math.max(this.z, 10) : null, ...options });
+  }
+
+  // Follow the beat. Steps sideways really move the pet; the rest is a small offset that fades away
+  // after the dance, so nothing jumps when somebody interrupts it
+  danceStep(dt, w) {
+    const o = this.off;
+    let want = { dx: 0, rise: 0, lean: 0 };
+    if (this.act === 'dance' && !this.air) {
+      const m = danceMove(this.kind, w.beat, w, this.routine);
+      const before = this.beat ?? w.beat;
+      this.move = m;
+      want = { dx: m.dx * w.size, rise: m.rise * w.size, lean: m.lean };
+      if (m.face) this.face = m.face;
+      const to = clamp(clamp(this.anchor, w.minX + 30, w.maxX - 30) + m.go * w.size, w.minX, w.maxX);
+      this.x += clamp(to - this.x, -300 * dt, 300 * dt);
+      if (m.stomp && Math.floor(before) !== Math.floor(w.beat)) w.dust(this, 2);
+      if (m.fire) this.flame(w);
+    }
+    this.beat = w.beat;
+    const k = 1 - Math.exp(-22 * dt);
+    const turn = Math.PI * 2;
+    o.dx += (want.dx - o.dx) * k;
+    o.rise += (want.rise - o.rise) * k;
+    const by = want.lean - o.lean;
+    o.lean += (by - Math.round(by / turn) * turn) * k; // the short way round
+    o.lean -= Math.round(o.lean / turn) * turn;
+    if (Math.abs(o.lean) < 0.004) o.lean = 0;
+  }
+
+  // Looks one way and the other: where did the music go?
+  lookAround(w) {
+    const turn = (n) => {
+      this.face = -this.face;
+      this.wait(rand(0.4, 0.7), n > 1 ? () => turn(n - 1) : null);
+    };
+    this.wait(rand(0.1, 0.7), () => {
+      this.say(w, '?');
+      turn(3);
+    });
+  }
+
+  // A new song: perks up, then usually starts dancing
+  perkUp(w) {
+    this.wait(rand(0.05, 0.6), () => {
+      if (Math.random() < 0.5) this.say(w, '!');
+      else this.note(w);
+      const then = () => (w.music && Math.random() < 0.6 ? this.dance(rand(5, 9)) : this.wait(rand(0.5, 1.5)));
+      if (this.flies) this.start('happy', { dur: 0.8, tx: this.x, tz: this.z, then });
+      else this.jump(0, 12, then);
+    });
+  }
+
+  wait(dur, then = null) {
+    this.start(this.flies ? 'hover' : 'idle', { dur, then, ...(this.flies ? { tx: this.x, tz: this.z } : {}) });
+  }
+
   step(dt, w) {
+    this.danceStep(dt, w);
     this.t += dt;
     this.clock += dt;
     this.cooldown -= dt;
@@ -138,7 +203,10 @@ class Pet {
       return;
     }
 
-    if (this.flies) this.flyStep(dt, w);
+    if (this.act === 'dance') {
+      if (this.tz !== null) this.z += clamp((this.tz - this.z) * 1.3, -90, 90) * dt;
+      this.vx = 0;
+    } else if (this.flies) this.flyStep(dt, w);
     else this.groundStep(dt, w);
 
     const brain = BRAINS[this.kind];
@@ -195,12 +263,21 @@ class Pet {
       this.emitAt = this.t + 1.5;
       w.emit({ type: 'text', text: 'z', color: '#dfe8ff', x: this.x + this.face * 16 * w.size, z: this.z + 26 * w.size, lane: this.lane, vx: this.face * 7, vz: 15, max: 2 });
     } else if (this.act === 'dance') {
-      this.emitAt = this.t + 0.8;
-      w.emit({ type: 'note', color: Math.random() < 0.5 ? '#ffd166' : '#8be9fd', x: this.x + rand(-16, 16), z: this.z + 52 * w.size, lane: this.lane, vx: rand(-8, 8), vz: 24, max: 1.4 });
+      const s = STYLES[w.style];
+      if (this.t > 0.3) this.note(w);
+      this.emitAt = this.t + ((s.notes * 60) / s.bpm) * rand(0.8, 1.2);
     } else if (this.act === 'fire') {
       this.emitAt = this.t + 0.03;
-      w.emit({ type: 'flame', x: this.x + this.face * 30 * w.size, z: this.z + 29 * w.size, lane: this.lane, vx: this.face * rand(70, 130), vz: rand(-16, 22), max: rand(0.3, 0.6) });
+      this.flame(w);
     }
+  }
+
+  note(w) {
+    w.emit({ type: 'note', color: Math.random() < 0.5 ? '#ffd166' : '#8be9fd', x: this.x + this.off.dx + rand(-16, 16), z: this.z + this.off.rise + 52 * w.size, lane: this.lane, vx: rand(-8, 8), vz: 24, max: 1.4 });
+  }
+
+  flame(w) {
+    w.emit({ type: 'flame', x: this.x + this.off.dx + this.face * 30 * w.size, z: this.z + this.off.rise + 29 * w.size, lane: this.lane, vx: this.face * rand(70, 130), vz: rand(-16, 22), max: rand(0.3, 0.6) });
   }
 
   // Petted by a click
@@ -218,9 +295,14 @@ class Pet {
   }
 
   pose() {
+    const { lean } = this.off;
+    if (this.act === 'dance' && this.move) {
+      const m = this.move;
+      return { ...m, t: this.clock, eye: this.blinkAt < 0 ? 'closed' : m.eye, tilt: 0, lean };
+    }
     let eye = this.blinkAt < 0 ? 'closed' : 'open';
     if (this.asleep || this.act === 'hmph' || this.act === 'sad') eye = 'closed';
-    if (this.act === 'happy' || this.act === 'dance') eye = 'happy';
+    if (this.act === 'happy') eye = 'happy';
     let act = this.act;
     if (act === 'follow') act = this.moving ? 'walk' : 'idle';
     else if (act === 'jump') act = 'run';
@@ -233,7 +315,8 @@ class Pet {
       eye,
       mouth: MOUTH_OPEN.has(act) || (this.kind === 'dog' && act === 'run' && !this.air) ? 1 : 0,
       air: this.air,
-      tilt: this.air ? clamp(-this.vz / 620, -0.7, 0.7) : 0
+      tilt: this.air ? clamp(-this.vz / 620, -0.7, 0.7) : 0,
+      lean
     };
   }
 }
@@ -241,10 +324,10 @@ class Pet {
 // ---------- Shared habits ----------
 const nap = (p, w, min = 9, max = 22) => p.start('sleep', { dur: rand(min, max) * (w.night ? 0.9 : 0.6) });
 const rest = (p, act, min, max) => p.start(act, { dur: rand(min, max) });
-const sleepy = (w, base) => base * (w.night ? 0.9 : 0.4);
+const sleepy = (w, base) => base * (w.night ? 0.9 : 0.4) * (w.music ? (w.style === 'calm' ? 1.6 : 0.4) : 1); // lullabies work, rock doesn't
 
 // Dancing joins the menu while a song is playing
-const danceOption = (p, w) => [w.music ? 5 : 0, () => p.start('dance', { dur: rand(4, 8) })];
+const danceOption = (p, w) => [w.music ? 2.6 : 0, () => p.dance(rand(5, 9))];
 
 const cursorNear = (p, w, dx, height) => w.cursor.active && w.cursor.h < height && Math.abs(w.cursor.x - p.x) < dx;
 
@@ -522,7 +605,10 @@ const HEART = ['.x.x.', 'xxxxx', 'xxxxx', '.xxx.', '..x..'];
 const NOTE = ['..xx', '..x.', '..x.', 'xxx.', 'xxx.'];
 
 export class PetLayer {
-  // getScene() -> { music, water, paused, lift, minX } describes the page around the pets
+  // getScene() describes the page around the pets: { water, paused, lift, minX } and the music:
+  //   player         'playing' | 'paused' | 'unknown' (can't tell right now) | 'off' (not our business)
+  //   song           id of the current song
+  //   style, energy  how to dance to it
   constructor(canvas, getScene, friends = new Friendships()) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
@@ -536,6 +622,9 @@ export class PetLayer {
     this.sampleAt = 0;
     this.lift = 0;
     this.lastMove = -1e9;
+    this.player = 'unknown';
+    this.song = null; // last song we know of
+    this.danceLeft = 0;
     const self = this;
     // What the brains can see and do
     this.world = {
@@ -546,7 +635,10 @@ export class PetLayer {
       size: 1,
       friends,
       night: false,
-      music: false,
+      music: false, // is there something to dance to?
+      style: 'party',
+      energy: 0.7,
+      beat: 0, // shared by everyone, so they dance in time with each other
       cursor: { x: 0, h: 1e9, active: false, moved: false },
       get pets() {
         return self.pets;
@@ -638,7 +730,7 @@ export class PetLayer {
     const s = this.world.size;
     const hits = this.pets.filter((p) => {
       const feet = this.feetY(p);
-      return Math.abs(x - p.x) < 30 * s && y < feet + 6 && y > feet - 56 * s;
+      return Math.abs(x - this.screenX(p)) < 30 * s && y < feet + 6 && y > feet - 56 * s;
     });
     return hits.sort((a, b) => a.lane - b.lane)[0] || null;
   }
@@ -663,8 +755,13 @@ export class PetLayer {
     dog.start('run', { tx: clamp(x, this.world.minX, this.world.maxX), speed: 260, stopAt: 10, dur: 8, then: () => BRAINS.dog.arrive(dog, this.world) });
   }
 
+  // Where the pet is drawn. Shadows and clicks use these too
+  screenX(p) {
+    return p.x + p.off.dx;
+  }
+
   feetY(p) {
-    return this.world.H - 10 - this.lift - p.lane - p.z;
+    return this.world.H - 10 - this.lift - p.lane - p.z - p.off.rise;
   }
 
   sampleScene() {
@@ -672,12 +769,45 @@ export class PetLayer {
     const w = this.world;
     const hour = new Date().getHours();
     w.night = hour >= 22 || hour < 6;
-    w.music = !!s.music;
     w.minX = Math.min(w.W * 0.6, Math.max(44, s.minX || 0));
     w.maxX = Math.max(w.minX + 60, w.W - 70);
     this.water = !!s.water;
     this.paused = !!s.paused;
     this.liftTo = s.lift || 0;
+    if (STYLES[s.style]) w.style = s.style;
+    w.energy = s.energy ?? 0.7;
+    this.listen(s.player || 'unknown', s.song || null);
+  }
+
+  // Only a pause that Spotify reported counts as one. 'unknown' is a hidden tab, the gap between two
+  // songs or a failed request: carry on for a while, then stop without any fuss
+  listen(player, song) {
+    const w = this.world;
+    const was = this.player;
+    this.player = player;
+    if (player === 'playing') {
+      w.music = true;
+      this.danceLeft = DANCE_ON;
+      // The first song this tab hears about isn't news
+      if (song && this.song && song !== this.song) this.unattached().forEach((p) => p.perkUp(w));
+    } else if (player === 'paused') {
+      this.stopDancing();
+      if (was === 'playing') this.unattached().forEach((p) => p.lookAround(w));
+    } else if (player === 'off') this.stopDancing();
+    if (song) this.song = song;
+  }
+
+  unattached() {
+    return this.pets.filter((p) => !p.meeting && !p.air && !p.asleep);
+  }
+
+  stopDancing() {
+    if (!this.world.music) return;
+    this.world.music = false;
+    this.matchmaker.endParty();
+    this.pets.forEach((p) => {
+      if (p.act === 'dance') p.wait(rand(0.3, 1));
+    });
   }
 
   tick(ts) {
@@ -699,13 +829,17 @@ export class PetLayer {
     const c = w.cursor;
     c.moved = performance.now() - this.lastMove < 600;
     c.h = w.H - 10 - this.lift - (c.y || 0);
+    if (w.music) {
+      w.beat += (dt * STYLES[w.style].bpm) / 60;
+      if (this.player === 'unknown' && (this.danceLeft -= dt) <= 0) this.stopDancing();
+    }
     this.matchmaker.update(dt, this.pets);
     this.pets.forEach((p) => {
       p.step(dt, w);
       p.lane += (p.laneTo - p.lane) * Math.min(1, dt * 3);
       // The music widget opened on top of it, or the window shrank: stroll back into view
       if (!p.meeting && !p.air && !p.asleep && p.act === 'idle' && (p.x < w.minX - 10 || p.x > w.maxX + 10)) p.walkTo(w, p.x < w.minX ? w.minX + 40 : w.maxX - 40, 80);
-      const faded = p.act === 'fade' ? Math.max(0, 1 - p.t / 1.2) : p.kind === 'ghost' ? 0.88 : 1;
+      const faded = p.act === 'fade' ? Math.max(0, 1 - p.t / 1.2) : p.act === 'dance' && p.move?.alpha ? p.move.alpha : p.kind === 'ghost' ? 0.88 : 1;
       p.alpha += (faded - p.alpha) * Math.min(1, dt * 6);
     });
     this.particles = this.particles.filter((o) => {
@@ -725,11 +859,12 @@ export class PetLayer {
   drawShadow(p) {
     const { ctx, unit, dpr } = this;
     const ground = (this.world.H - 10 - this.lift - p.lane) * dpr;
-    const lift = clamp(1 - p.z / 170, 0.25, 1);
+    const height = p.z + p.off.rise;
+    const lift = clamp(1 - height / 170, 0.25, 1);
     const half = Math.round(13 * this.world.size * lift);
-    const x = p.x * dpr;
+    const x = this.screenX(p) * dpr;
     ctx.globalAlpha = p.alpha;
-    if (this.water && p.z < 4) {
+    if (this.water && height < 4) {
       // On water scenes pets stand in the shallows: ripples instead of a shadow
       const grow = Math.floor((p.clock * 3) % 4);
       const r = half + 2 + grow;
@@ -748,19 +883,14 @@ export class PetLayer {
     const { ctx, unit, dpr } = this;
     const img = p.sprite.render(p.kind, p.pose());
     let feet = this.feetY(p);
-    let face = p.face;
-    if (p.act === 'dance') {
-      feet -= Math.abs(Math.sin(p.t * 7)) * 8;
-      if (Math.floor((p.t * 7) / (Math.PI * 2)) % 2) face = -face;
-    }
     if (p.kind === 'ghost' || (p.flies && p.z > 8)) feet -= Math.sin(p.clock * 2.4) * 4;
     // Whole pet pixels only, so the art never shimmers while moving
-    const x = Math.round(p.x * dpr);
+    const x = Math.round(this.screenX(p) * dpr);
     const y = Math.round(feet * dpr) + unit;
     ctx.save();
     ctx.globalAlpha = p.alpha;
     ctx.translate(x, y);
-    ctx.scale(face, 1);
+    ctx.scale(p.face, 1);
     ctx.drawImage(img, -p.sprite.ox * unit, -p.sprite.oy * unit, img.width * unit, img.height * unit);
     ctx.restore();
   }

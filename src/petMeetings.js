@@ -116,50 +116,33 @@ class Script {
   }
 }
 
-export class Meeting {
-  // outcome / special: force how it goes (left out: decided by personality and luck)
-  constructor(a, b, w, { outcome = null, special = null } = {}) {
-    this.a = a;
-    this.b = b;
+// Pets doing something together. Holds on to its members and gives them stage directions
+class Gathering {
+  constructor(members, w) {
+    this.members = members;
     this.w = w;
-    this.outcome = outcome;
-    this.level = w.friends.level(a.kind, b.kind); // 0 new · 1 friends · 2 best friends
-    this.scene = sceneFor(a.kind, b.kind);
-    if (outcome || !(special ?? Math.random() < 0.5)) this.scene = null; // a surprise, not a routine
     this.props = []; // things put on the ground for the scene
     this.age = 0;
-    this.gap = 78 * w.size; // nose to nose without overlapping
-    const lane = (a.home + b.home) / 2;
-    [a, b].forEach((p) => {
+    members.forEach((p) => {
       p.meeting = this;
-      p.laneTo = lane;
     });
-    this.script = new Script(this.play());
   }
 
-  has(p) {
-    return p === this.a || p === this.b;
+  // Back to its own life
+  release(p) {
+    p.meeting = null;
+    p.laneTo = p.home;
+    p.cooldown = Math.max(p.cooldown, 3);
+    p.then = null;
+    if (!p.air) p.start('idle', { dur: rand(0.3, 1) });
   }
 
-  // Returns false once it is over
-  step(dt) {
-    this.age += dt;
-    this.script.step(dt);
-    return !this.script.done && this.age < 60;
-  }
-
-  // Let both pets go back to their own lives
   end() {
     this.props.forEach((o) => {
       o.max = 0;
     });
-    [this.a, this.b].forEach((p) => {
-      p.meeting = null;
-      p.laneTo = p.home;
-      p.cooldown = Math.max(p.cooldown, 3);
-      p.then = null;
-      if (!p.air) p.start('idle', { dur: rand(0.3, 1) });
-    });
+    this.members.forEach((p) => this.release(p));
+    this.members = [];
   }
 
   // ---------- Stage directions ----------
@@ -189,23 +172,23 @@ export class Meeting {
     yield () => this.still(p);
   }
 
-  // Go somewhere the way this pet moves: walking, hopping or flying
-  *travel(p, x, speed, act = 'walk') {
+  // Go somewhere the way this pet moves: walking, hopping or flying. Gives up once late() is true
+  *travel(p, x, speed, act = 'walk', late = () => false) {
     const { w } = this;
     const to = clamp(x, w.minX, w.maxX);
     if (p.flies) {
       p.start('fly', { tx: to, tz: SOCIAL[p.kind].height, speed, dur: 10 });
-      yield () => this.still(p);
+      yield () => this.still(p) || late();
       return;
     }
     if (!SOCIAL[p.kind].hop) {
       p.start(act, { tx: to, speed, dur: 12 });
-      yield () => this.still(p);
+      yield () => this.still(p) || late();
       return;
     }
     const height = clamp(speed / 5, 12, 34);
     const airTime = 2 * Math.sqrt((2 * height) / 900);
-    for (let i = 0; i < 24 && Math.abs(to - p.x) > 6; i++) {
+    for (let i = 0; i < 24 && Math.abs(to - p.x) > 6 && !late(); i++) {
       const reach = clamp(speed * (airTime + 0.1), 26, 110);
       const dx = clamp(to - p.x, -reach, reach);
       p.jump(dx, height);
@@ -216,15 +199,6 @@ export class Meeting {
 
   lookAt(p, other) {
     p.face = other.x >= p.x ? 1 : -1;
-  }
-
-  faceEachOther() {
-    this.lookAt(this.a, this.b);
-    this.lookAt(this.b, this.a);
-  }
-
-  pet(kind) {
-    return this.a.kind === kind ? this.a : this.b;
   }
 
   // Sit or stand the way this pet likes to
@@ -244,6 +218,51 @@ export class Meeting {
     }
   }
 
+  // Direction with more open space, as seen from x
+  openSide(x) {
+    return x - this.w.minX > this.w.maxX - x ? -1 : 1;
+  }
+}
+
+export class Meeting extends Gathering {
+  // outcome / special: force how it goes (left out: decided by personality and luck)
+  constructor(a, b, w, { outcome = null, special = null } = {}) {
+    super([a, b], w);
+    this.a = a;
+    this.b = b;
+    this.outcome = outcome;
+    this.level = w.friends.level(a.kind, b.kind); // 0 new · 1 friends · 2 best friends
+    this.scene = sceneFor(a.kind, b.kind);
+    if (outcome || !(special ?? Math.random() < 0.5)) this.scene = null; // a surprise, not a routine
+    this.gap = 78 * w.size; // nose to nose without overlapping
+    const lane = (a.home + b.home) / 2;
+    a.laneTo = lane;
+    b.laneTo = lane;
+    this.script = new Script(this.play());
+  }
+
+  // Returns false once it is over
+  step(dt) {
+    if (this.members.length < 2) return false;
+    this.age += dt;
+    this.script.step(dt);
+    return !this.script.done && this.age < 60;
+  }
+
+  // It takes two, so when one leaves it is over for both
+  leave() {
+    this.end();
+  }
+
+  faceEachOther() {
+    this.lookAt(this.a, this.b);
+    this.lookAt(this.b, this.a);
+  }
+
+  pet(kind) {
+    return this.a.kind === kind ? this.a : this.b;
+  }
+
   other(p) {
     return p === this.a ? this.b : this.a;
   }
@@ -252,11 +271,6 @@ export class Meeting {
   most(key) {
     const score = (p) => LEANINGS[SOCIAL[p.kind].nature][key] + Math.random() * 0.1;
     return score(this.a) >= score(this.b) ? this.a : this.b;
-  }
-
-  // Direction with more open space, as seen from x
-  openSide(x) {
-    return x - this.w.minX > this.w.maxX - x ? -1 : 1;
   }
 
   // ---------- The meeting ----------
@@ -474,6 +488,97 @@ export class Meeting {
   }
 }
 
+const LATE = 8; // seconds to get to the line; after that, dance wherever you are
+const TOGETHER = 4; // seconds of the step everybody does
+const SOLOS = 6.5; // seconds of signature moves
+
+// Everyone free lines up and dances. Each pet follows its own script, so one can leave at any
+// moment (a cuddle, a call for the dog) without holding up or breaking the rest
+export class DanceParty extends Gathering {
+  constructor(pets, w) {
+    const line = [...pets].sort((a, b) => a.x - b.x); // nobody has to cross over
+    super(line, w);
+    this.ready = new Set();
+    this.startAt = null; // when the dancing began
+    const spots = this.spots(line);
+    this.parts = new Map(line.map((p, i) => [p, new Script(this.part(p, i, spots[i]))]));
+  }
+
+  // Places in line, near the slowest pet. Two rows when there isn't enough room for one
+  spots(line) {
+    const { w } = this;
+    const n = line.length;
+    const width = w.maxX - w.minX;
+    const gap = (w.style === 'calm' ? 70 : 92) * w.size;
+    const rows = (n - 1) * gap > width ? 2 : 1;
+    const step = Math.min(gap / rows, width / Math.max(1, n - 1));
+    const slow = line.reduce((best, p, i) => (SOCIAL[p.kind].run < SOCIAL[line[best].kind].run ? i : best), 0);
+    const left = clamp(line[slow].x - slow * step, w.minX, w.maxX - (n - 1) * step);
+    // Couples stand a little closer together
+    const pull = w.style === 'smooth' && rows === 1 ? gap * 0.1 : 0;
+    return line.map((p, i) => {
+      const alone = i === n - 1 && n % 2 === 1;
+      return { x: clamp(left + i * step + (alone ? 0 : i % 2 ? -pull : pull), w.minX, w.maxX), lane: rows === 2 && i % 2 ? 30 : 8 };
+    });
+  }
+
+  step(dt) {
+    this.age += dt;
+    [...this.parts.values()].forEach((s) => s.step(dt));
+    // Only counts pets that are still here
+    if (this.startAt === null && this.members.every((p) => this.ready.has(p))) this.startAt = this.age;
+    const going = this.members.some((p) => !this.parts.get(p).done);
+    return this.members.length >= 2 && going && this.age < 45;
+  }
+
+  leave(p) {
+    this.parts.delete(p); // its script never runs again
+    this.members = this.members.filter((o) => o !== p);
+    this.release(p);
+  }
+
+  release(p) {
+    const dozing = p.act === 'sleep';
+    super.release(p);
+    if (dozing) p.start('sleep', { dur: rand(5, 12) }); // let it sleep
+  }
+
+  time() {
+    return this.startAt === null ? -1 : this.age - this.startAt;
+  }
+
+  // What one pet does from start to finish
+  *part(p, i, spot) {
+    const { w } = this;
+    p.laneTo = spot.lane;
+    if (Math.abs(spot.x - p.x) > 5) {
+      const { run, runAct = 'run' } = SOCIAL[p.kind];
+      yield* this.travel(p, spot.x, run, runAct, () => this.age > LATE);
+    }
+    const anchor = p.x; // its spot, or wherever it got to in time
+    const tz = p.flies ? SOCIAL[p.kind].height : null;
+    const couple = this.members.length > 1 && w.style === 'smooth';
+    p.face = couple ? (i % 2 ? -1 : 1) : 1;
+    p.dance(Infinity, { anchor, tz, routine: 'together' }); // warm up while the others arrive
+    this.ready.add(p);
+    yield () => this.time() >= TOGETHER + i * 0.25; // the signature moves travel down the line
+    p.dance(Infinity, { anchor, tz });
+    if (w.style === 'calm' && Math.random() < 0.25) {
+      yield rand(2, 4);
+      p.start('sleep', p.flies ? { tx: p.x, tz: p.z } : {}); // too cosy
+      yield () => this.time() >= TOGETHER + SOLOS;
+      return;
+    }
+    yield () => this.time() >= TOGETHER + SOLOS;
+    this.hearts(p, 1);
+    if (w.style === 'calm') yield* this.act(p, 'happy', 1.2);
+    else {
+      yield* this.bounce(p, 26); // all together now
+      yield* this.act(p, 'happy', 0.9);
+    }
+  }
+}
+
 // Decides who meets whom, and how often
 export class Matchmaker {
   constructor(world) {
@@ -482,6 +587,9 @@ export class Matchmaker {
     this.met = new Map(); // "cat+dog" -> when they last met in this tab
     this.clock = 0;
     this.nextAt = rand(4, 8); // the first one soon, so you get to see it
+    this.party = null;
+    this.danced = 0; // seconds of music in this tab
+    this.partyAt = rand(13, 17);
   }
 
   free(p) {
@@ -490,8 +598,12 @@ export class Matchmaker {
 
   update(dt, pets) {
     this.clock += dt;
+    [...this.active, this.party].forEach((m) => {
+      if (m) m.members.filter((p) => !pets.includes(p)).forEach((p) => m.leave(p)); // switched off in Settings
+    });
+    this.updateParty(dt, pets);
     this.active = this.active.filter((m) => {
-      if (!pets.includes(m.a) || !pets.includes(m.b) || !m.step(dt)) {
+      if (!m.step(dt)) {
         m.end();
         this.nextAt = Math.max(this.nextAt, this.clock + rand(10, 20)); // time apart before the next one
         return false;
@@ -502,6 +614,30 @@ export class Matchmaker {
     this.nextAt = this.clock + 1; // nobody free right now: look again shortly
     const pair = this.findPair(pets);
     if (pair) this.begin(...pair);
+  }
+
+  // A dance party now and then. Meetings carry on next to it, and it doesn't postpone the next one
+  updateParty(dt, pets) {
+    if (this.world.music) this.danced += dt;
+    if (this.party) {
+      if (!this.party.step(dt)) this.endParty();
+      return;
+    }
+    if (!this.world.music || this.danced < this.partyAt) return;
+    const guests = pets.filter((p) => this.free(p) || (!p.meeting && !p.air && p.act === 'dance'));
+    if (guests.length >= 2) this.startParty(guests);
+  }
+
+  startParty(guests) {
+    this.party = new DanceParty(guests, this.world);
+    return this.party;
+  }
+
+  endParty() {
+    if (!this.party) return;
+    this.party.end();
+    this.party = null;
+    this.partyAt = this.danced + rand(60, 90);
   }
 
   // Nearby free pets; pairs that met a while ago (or never) come first, and friends seek each other out
@@ -541,12 +677,14 @@ export class Matchmaker {
   interrupt(p) {
     const m = p.meeting;
     if (!m) return;
-    m.end();
-    this.active = this.active.filter((x) => x !== m);
+    m.leave(p);
+    if (m !== this.party) this.active = this.active.filter((x) => x !== m);
+    else if (m.members.length < 2) this.endParty();
   }
 
   clear() {
     this.active.forEach((m) => m.end());
     this.active = [];
+    this.endParty();
   }
 }

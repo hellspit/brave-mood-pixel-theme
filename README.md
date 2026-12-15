@@ -9,6 +9,7 @@ A clean Manifest V3 Brave New Tab & toolbar extension featuring **50 distinct pi
   - **Suggested Sites** (powered by Brave's `topSites` + custom pinned links)
   - **Mood & Day Theme Switcher** (7 moods × 7 days + #50 Bonus + All 50 Gallery + Shuffle)
 - **Pixel Pets**: 12 small pets (cat, dog, dino, bunny, fox, panda, penguin, duck, frog, turtle, dragon, ghost), each with its own behavior. When two pets meet they greet each other, and their personalities decide whether they play, walk, rest, get shy or show off. Some pairs have special scenes, and pets that spend time together become friends, which is remembered. Pick one or more, change their size or turn them off in Sidebar → Settings → Pets.
+- **Dancing Pets**: while Spotify plays, every pet has its own dance move. The song's genre picks the style (Party, Groove, Smooth, Rock or Calm), now and then they all line up for a dance party, and they notice when a song changes or pauses. Turn it off with *Dance to music* in Settings → Pets.
 - **Toolbar Popup**: Click the extension icon in Brave's toolbar to preview and switch mood/day themes from any tab.
 
 ## Install in Brave
@@ -17,5 +18,16 @@ A clean Manifest V3 Brave New Tab & toolbar extension featuring **50 distinct pi
 3. Click **Load unpacked**.
 4. Select `D:\brave-mood-pixel-theme`.
 5. Open a New Tab (`Ctrl+T`) to see it live!
+
+## What is sent where
+While a song plays on Spotify, its title and artist are sent to [LRCLIB](https://lrclib.net) to find lyrics (if lyrics are on; the album name and length too) and to Apple's public music search (`itunes.apple.com`) to find its genre (if pets and *Dance to music* are on). Answers are kept in the extension's own storage, so a song is normally looked up only once.
+
+## Tests
+No packages needed, just Node 22+ and Edge, Chrome or Brave (or set `BROWSER` to its path). They use a throwaway profile:
+```
+node tests/page.test.mjs
+node tests/pets.test.mjs
+node tests/dance.test.mjs
+```
 
 > **Note on Browser Top Toolbar Colors:** Chromium/Brave Manifest V3 extensions dynamically theme the New Tab page, sidebar, and extension popup, while Brave's native top tab bar/address bar chrome can only be recolored via Brave's Appearance settings or a separate static theme package (Chromium does not permit runtime toolbar theme updates from extensions).
