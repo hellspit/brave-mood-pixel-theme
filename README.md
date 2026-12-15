@@ -8,6 +8,7 @@ A clean Manifest V3 Brave New Tab & toolbar extension featuring **50 distinct pi
   - **Brave Search Bar** (`Ask anything, find anything...`)
   - **Suggested Sites** (powered by Brave's `topSites` + custom pinned links)
   - **Mood & Day Theme Switcher** (7 moods × 7 days + #50 Bonus + All 50 Gallery + Shuffle)
+- **Pixel Pets**: 12 small pets (cat, dog, dino, bunny, fox, panda, penguin, duck, frog, turtle, dragon, ghost), each with its own behavior. When two pets meet they greet each other, and their personalities decide whether they play, walk, rest, get shy or show off. Some pairs have special scenes, and pets that spend time together become friends, which is remembered. Pick one or more, change their size or turn them off in Sidebar → Settings → Pets.
 - **Toolbar Popup**: Click the extension icon in Brave's toolbar to preview and switch mood/day themes from any tab.
 
 ## Install in Brave

@@ -8,6 +8,8 @@ import { fontSupports, renderPixelText } from './src/pixelFont.js';
 import { Spotify, getRedirectUrl } from './src/spotify.js';
 import { VIBES, TIMES, vibeFor, timeOfDay, musicQuery } from './src/music.js';
 import { getLyrics } from './src/lyrics.js';
+import { PETS, PetLayer, drawPetIcon } from './src/pets.js';
+import { Friendships, LEVELS } from './src/petFriends.js';
 
 const canvas = document.getElementById('pixel-canvas');
 const engine = new PixelEngine(canvas);
@@ -63,6 +65,9 @@ const rotatePoolSelect = document.getElementById('rotate-pool');
 const pixelSizeGroup = document.getElementById('pixel-size-group');
 const clockSizeGroup = document.getElementById('clock-size-group');
 const transitionSelect = document.getElementById('transition-select');
+const petGrid = document.getElementById('pet-grid');
+const petSizeGroup = document.getElementById('pet-size-group');
+const petFriendsList = document.getElementById('pet-friends-list');
 const toggleButtons = document.querySelectorAll('[data-toggle]');
 const btnSpotifyConnect = document.getElementById('btn-spotify-connect');
 const spotifySetup = document.getElementById('spotify-setup');
@@ -126,7 +131,9 @@ function setSidebarTab(tab) {
 function setSidebarOpen(open) {
   document.body.classList.toggle('sidebar-open', open);
   sidebarToggle.setAttribute('aria-expanded', String(open));
-  document.getElementById('sidebar').setAttribute('aria-hidden', String(!open));
+  const sidebarEl = document.getElementById('sidebar');
+  sidebarEl.setAttribute('aria-hidden', String(!open));
+  sidebarEl.inert = !open; // closed = off-screen, so keep it out of the Tab order too
   if (open && !viewScenes.hidden) setTimeout(() => searchInput.focus(), 120);
   if (open && !viewSpotify.hidden) refreshDevices();
 }
@@ -135,6 +142,7 @@ function setLeftSidebarOpen(open) {
   document.body.classList.toggle('left-sidebar-open', open);
   leftArrowBar.setAttribute('aria-expanded', String(open));
   leftSidebarEl.setAttribute('aria-hidden', String(!open));
+  leftSidebarEl.inert = !open;
 }
 
 function updateTabAppearance(theme) {
@@ -349,6 +357,7 @@ function applyDisplaySettings(s) {
   engine.setGlow(s.glow);
   updatePixelCursor(getActiveTheme().palette);
   engine.setCursorLight(s.cursorLight);
+  applyPetSettings(s);
   engine.setLyricMode(s.lyricsStyle);
   lyricsStyleSelect.value = s.lyricsStyle || 'auto';
   lyricsStyleSelect.disabled = !s.lyrics;
@@ -356,6 +365,96 @@ function applyDisplaySettings(s) {
   musicSwitchSelect.value = s.musicSwitch;
   if (document.activeElement !== spotifyClientInput) spotifyClientInput.value = s.spotifyClientId || '';
   renderMusicUi();
+}
+
+// ---------- Pixel pets ----------
+const petFriends = new Friendships();
+const petLayer = new PetLayer(document.getElementById('pets-canvas'), () => {
+  const song = !nowPlayingEl.hidden;
+  return {
+    music: song && !!playerSync && playerSync.playing,
+    water: !!currentSettings && !!getActiveTheme().water,
+    paused: !!currentSettings && Number(currentSettings.speed) === 0,
+    // While a song is showing, walk above its progress trail and beside the player box
+    lift: song ? window.innerHeight * 0.07 : 0,
+    minX: song ? nowPlayingEl.getBoundingClientRect().right + 40 : 0
+  };
+}, petFriends);
+petFriends.onChange = renderPetFriends;
+petFriends.load();
+
+// The closest pairs among the pets that are out
+function renderPetFriends() {
+  const list = (currentSettings && currentSettings.petList) || [];
+  const pairs = petFriends.list(list).slice(0, 6);
+  const name = (id) => PETS.find((p) => p.id === id)?.name || id;
+  petFriendsList.replaceChildren();
+  if (!pairs.length) {
+    const note = document.createElement('p');
+    note.className = 'pets-note';
+    note.textContent = list.length < 2 ? 'Pick two or more pets and they can become friends.' : 'None yet. Pets grow closer each time they meet.';
+    petFriendsList.appendChild(note);
+    return;
+  }
+  pairs.forEach((pair) => {
+    const row = document.createElement('div');
+    row.className = `pet-friend level-${pair.level}`;
+    const who = document.createElement('span');
+    who.textContent = `${name(pair.a)} + ${name(pair.b)}`;
+    const how = document.createElement('span');
+    how.className = 'pet-friend-level';
+    how.textContent = `${'\u2665'.repeat(pair.level + 1)} ${LEVELS[pair.level]}`;
+    row.append(who, how);
+    petFriendsList.appendChild(row);
+  });
+}
+
+PETS.forEach((pet) => {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'pet-btn';
+  btn.dataset.pet = pet.id;
+  btn.title = pet.desc;
+  const icon = document.createElement('canvas');
+  icon.setAttribute('aria-hidden', 'true');
+  drawPetIcon(icon, pet.id);
+  const name = document.createElement('span');
+  name.textContent = pet.name;
+  btn.append(icon, name);
+  btn.addEventListener('click', () => {
+    const list = currentSettings.petList || [];
+    const petList = list.includes(pet.id) ? list.filter((id) => id !== pet.id) : [...list, pet.id];
+    savePets({ petList });
+  });
+  petGrid.appendChild(btn);
+});
+
+petSizeGroup.querySelectorAll('button').forEach((btn) => {
+  btn.addEventListener('click', () => savePets({ petSize: btn.dataset.petSize }));
+});
+
+// Show the change at once, then save, so quick clicks on several pets all count
+async function savePets(partial) {
+  currentSettings = { ...currentSettings, ...partial };
+  applyPetSettings(currentSettings);
+  await saveSettings(partial);
+}
+
+function applyPetSettings(s) {
+  const list = s.petList || [];
+  petLayer.configure({ on: s.pets, list, size: s.petSize });
+  renderPetFriends();
+  petGrid.classList.toggle('off', !s.pets);
+  petGrid.querySelectorAll('button').forEach((b) => {
+    const on = list.includes(b.dataset.pet);
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.disabled = !s.pets;
+  });
+  petSizeGroup.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.petSize === (s.petSize || 's'));
+    b.disabled = !s.pets;
+  });
 }
 
 // ---------- Spotify auto-music ----------
@@ -627,6 +726,7 @@ function drawPixelArt(url) {
 }
 
 // ---------- Karaoke lyrics ----------
+const LYRICS_RETRY_MS = 30 * 1000;
 let lyricsTrackId = null;
 let lyricsData = null;
 
@@ -657,7 +757,12 @@ async function loadLyricsFor(item) {
     lyricsData = result;
     setLyricsInfo(result.status === 'synced' ? 'synced ♪' : result.status === 'instrumental' ? 'instrumental' : 'none for this song');
   } catch {
-    if (lyricsTrackId === id) setLyricsInfo('lyrics unavailable');
+    if (lyricsTrackId !== id) return;
+    setLyricsInfo('lyrics unavailable');
+    // Let the now-playing poll try this song again in a while
+    setTimeout(() => {
+      if (lyricsTrackId === id && !lyricsData) lyricsTrackId = null;
+    }, LYRICS_RETRY_MS);
   }
 }
 
@@ -1238,7 +1343,12 @@ canvas.addEventListener('click', (e) => {
   const leftOpen = document.body.classList.contains('left-sidebar-open');
   if (rightOpen) setSidebarOpen(false);
   if (leftOpen) setLeftSidebarOpen(false);
-  if (rightOpen || leftOpen || !currentSettings?.clickFx) return;
+  if (rightOpen || leftOpen) return;
+  if (petLayer.click(e.clientX, e.clientY)) return;
+  if (!currentSettings?.clickFx) {
+    petLayer.call(e.clientX);
+    return;
+  }
   const p = engine.screenToScene(e.clientX, e.clientY, window.innerWidth, window.innerHeight);
   // Clicking the song trail at the bottom jumps to that point in the song
   const seekTo = engine.musicTrailHit(p.x, p.y);
@@ -1250,14 +1360,22 @@ canvas.addEventListener('click', (e) => {
     return;
   }
   engine.interact(p.x, p.y);
+  petLayer.call(e.clientX);
 });
 
 // Pointer drives parallax and the night lantern
 window.addEventListener('pointermove', (e) => {
   engine.setPointer(e.clientX / window.innerWidth, e.clientY / window.innerHeight, true);
+  const onScene = e.target === canvas;
+  petLayer.setPointer(e.clientX, e.clientY, onScene);
+  canvas.classList.toggle('over-pet', onScene && !!petLayer.petAt(e.clientX, e.clientY));
 });
-document.addEventListener('pointerleave', () => engine.setPointer(0.5, 0.5, false));
-document.documentElement.addEventListener('mouseleave', () => engine.setPointer(0.5, 0.5, false));
+function pointerLeft() {
+  engine.setPointer(0.5, 0.5, false);
+  petLayer.setPointer(0, 0, false);
+}
+document.addEventListener('pointerleave', pointerLeft);
+document.documentElement.addEventListener('mouseleave', pointerLeft);
 
 document.addEventListener('keydown', (e) => {
   const activeTag = document.activeElement?.tagName;
@@ -1667,7 +1785,10 @@ setInterval(() => {
   }
 }, 1000);
 
-window.addEventListener('resize', () => engine.resize());
+window.addEventListener('resize', () => {
+  engine.resize();
+  petLayer.resize();
+});
 
 // Initialize (both sidebars explicitly remain closed by default)
 (async function init() {
