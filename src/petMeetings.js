@@ -91,7 +91,7 @@ export const SOCIAL = {
 const BUSY_OK = new Set(['idle', 'sit', 'walk', 'groom', 'eat', 'freeze', 'flap', 'peck', 'look', 'hover', 'fly', 'follow']);
 
 // Runs a generator script. Scripts may yield: seconds, () => boolean, or [script, script] (all at once)
-class Script {
+export class Script {
   constructor(gen) {
     this.gen = gen;
     this.wait = 0;
@@ -117,7 +117,7 @@ class Script {
 }
 
 // Pets doing something together. Holds on to its members and gives them stage directions
-class Gathering {
+export class Gathering {
   constructor(members, w) {
     this.members = members;
     this.w = w;

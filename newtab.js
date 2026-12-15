@@ -4,7 +4,7 @@ import { PixelEngine } from './src/pixelEngine.js';
 import { loadSettings, onSettingsChange, saveSettings } from './src/storage.js';
 import { exportBraveBrowserThemeZip } from './src/themeExporter.js';
 import { hexToRgb } from './src/pixelHelpers.js';
-import { fontSupports, renderPixelText } from './src/pixelFont.js';
+import { fontMask, fontSupports, renderPixelText } from './src/pixelFont.js';
 import { Spotify, getRedirectUrl } from './src/spotify.js';
 import { VIBES, TIMES, vibeFor, timeOfDay, musicQuery } from './src/music.js';
 import { getLyrics } from './src/lyrics.js';
@@ -319,10 +319,72 @@ function renderClock(force = false) {
   lastClockText = key;
   const shadow = palette.ground[palette.ground.length - 1];
   drawPixelText(clockTimeCanvas, time, 12, size.time, palette.uiText, shadow);
+  if (digitTimer) clearDigit();
   clockAmPmCanvas.hidden = !ampm;
   if (ampm) drawPixelText(clockAmPmCanvas, ampm, 10, size.small, palette.uiText, shadow);
   drawPixelText(clockGreetCanvas, greeting, 10, size.small, palette.accent, shadow);
 }
+
+// Pets may borrow the last digit of the clock. The page keeps the time and takes the digit back by
+// itself if they are too slow, so the clock is never wrong for long
+const DIGIT_LOAN_MS = 20000;
+let digitTimer = null;
+
+// Where the last digit sits: columns in the canvas, and its place on the screen
+function digitSlot() {
+  const text = clockTimeCanvas.getAttribute('aria-label') || '';
+  if (!fontSupports(text) || !clockTimeCanvas.width) return null;
+  const col = fontMask(text.slice(0, -1)).w + 1;
+  const cols = clockTimeCanvas.width - col;
+  const box = clockTimeCanvas.getBoundingClientRect();
+  const k = box.width / clockTimeCanvas.width;
+  return { col, cols, w: cols * k, h: box.height, x: box.left + (col + cols / 2) * k, y: box.top + box.height / 2 };
+}
+
+function clearDigit() {
+  const s = digitSlot();
+  if (s) clockTimeCanvas.getContext('2d').clearRect(s.col, 0, s.cols, clockTimeCanvas.height);
+}
+
+function returnDigit() {
+  if (!digitTimer) return;
+  clearTimeout(digitTimer);
+  digitTimer = null;
+  renderClock(true); // whatever time it is by now
+}
+
+// The parts of the page that pets play with
+const petPage = {
+  clock() {
+    if (!currentSettings || !currentSettings.clock || document.body.classList.contains('left-sidebar-open')) return null;
+    const digit = digitSlot();
+    const shelf = clockGreetCanvas.getBoundingClientRect();
+    return digit && { digit, shelfTop: shelf.top + 2, shelfBottom: shelf.bottom };
+  },
+  takeDigit() {
+    const s = digitTimer ? null : digitSlot();
+    if (!s) return null;
+    const img = document.createElement('canvas');
+    img.width = s.cols;
+    img.height = clockTimeCanvas.height;
+    img.getContext('2d').drawImage(clockTimeCanvas, -s.col, 0);
+    digitTimer = setTimeout(returnDigit, DIGIT_LOAN_MS);
+    clearDigit();
+    return { ...s, img };
+  },
+  digitAway: () => !!digitTimer,
+  returnDigit,
+  player() {
+    if (nowPlayingEl.hidden || document.body.classList.contains('left-sidebar-open')) return null;
+    const b = nowPlayingEl.getBoundingClientRect();
+    return { x: b.left, y: b.top, w: b.width, h: b.height };
+  },
+  sidebar() {
+    const open = document.body.classList.contains('sidebar-open');
+    const b = (open ? document.getElementById('sidebar') : sidebarToggle).getBoundingClientRect();
+    return { open, x: b.left, y: b.top, w: b.width, h: b.height };
+  }
+};
 
 // ---------- Display settings (clock, rotate, pixel size) ----------
 function applyDisplaySettings(s) {
@@ -376,13 +438,14 @@ const petLayer = new PetLayer(document.getElementById('pets-canvas'), () => {
   const song = !nowPlayingEl.hidden;
   return {
     ...danceScene(),
+    play: !!currentSettings && currentSettings.petPlay,
     water: !!currentSettings && !!getActiveTheme().water,
     paused: !!currentSettings && Number(currentSettings.speed) === 0,
     // While a song is showing, walk above its progress trail and beside the player box
     lift: song ? window.innerHeight * 0.07 : 0,
     minX: song ? nowPlayingEl.getBoundingClientRect().right + 40 : 0
   };
-}, petFriends);
+}, petFriends, petPage);
 petFriends.onChange = renderPetFriends;
 petFriends.load();
 
@@ -1809,7 +1872,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     refreshNowPlaying();
     scheduleMusicUpdate();
-  } else playerState = 'unknown';
+  } else {
+    playerState = 'unknown';
+    returnDigit(); // nobody is animating it now
+  }
 });
 
 transitionSelect.addEventListener('change', async () => {

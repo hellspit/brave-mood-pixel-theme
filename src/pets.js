@@ -4,6 +4,7 @@ import { PetSprite, CELL } from './petArt.js';
 import { renderPixelText } from './pixelFont.js';
 import { Matchmaker } from './petMeetings.js';
 import { Friendships } from './petFriends.js';
+import { Playground } from './petPlayground.js';
 import { STYLES, danceMove } from './petDances.js';
 
 export const PETS = [
@@ -79,6 +80,7 @@ class Pet {
   // Begin an action. It ends after `dur` seconds or on arrival at `tx`, then runs `then` (or the brain)
   start(act, { dur = Infinity, tx = null, tz = null, speed = 0, chase = null, stopAt = 4, then = null, anchor = null, routine = 'signature' } = {}) {
     Object.assign(this, { act, t: 0, dur, tx, tz, speed, chase, stopAt, then, routine });
+    this.slope = 0; // tilt while climbing
     this.anchor = anchor ?? this.x; // dance steps go back and forth around this spot
     this.emitAt = 0;
   }
@@ -132,7 +134,7 @@ class Pet {
   // after the dance, so nothing jumps when somebody interrupts it
   danceStep(dt, w) {
     const o = this.off;
-    let want = { dx: 0, rise: 0, lean: 0 };
+    let want = { dx: 0, rise: 0, lean: this.slope };
     if (this.act === 'dance' && !this.air) {
       const m = danceMove(this.kind, w.beat, w, this.routine);
       const before = this.beat ?? w.beat;
@@ -191,7 +193,7 @@ class Pet {
     if (this.blinkAt < -0.12) this.blinkAt = rand(2, 5);
 
     if (this.air) {
-      this.x = clamp(this.x + this.vx * dt, w.minX - 20, w.maxX + 20);
+      this.x = this.within(this.x + this.vx * dt, w);
       this.vz -= GRAVITY * dt;
       this.z += this.vz * dt;
       if (this.z <= 0) {
@@ -215,7 +217,13 @@ class Pet {
     if (!this.air && this.t >= this.dur) this.finish(w);
   }
 
+  // Pets stay on the floor, but one that played further out comes back by itself instead of jumping
+  within(x, w) {
+    return clamp(x, Math.min(w.minX - 20, this.x), Math.max(w.maxX + 20, this.x));
+  }
+
   groundStep(dt, w) {
+    if (this.z < 0 && !this.meeting) this.z = Math.min(0, this.z + 150 * dt); // back up from under the player
     if (this.act === 'slide') {
       this.x += this.vx * dt;
       this.vx *= Math.exp(-1.1 * dt);
@@ -249,7 +257,7 @@ class Pet {
     const dx = this.tx === null ? 0 : this.tx - this.x;
     const want = Math.abs(dx) < 6 ? 0 : Math.sign(dx) * Math.min(this.speed, Math.abs(dx) * 1.4);
     this.vx += (want - this.vx) * ease;
-    this.x = clamp(this.x + this.vx * dt, w.minX - 20, w.maxX + 20);
+    this.x = this.within(this.x + this.vx * dt, w);
     if (Math.abs(this.vx) > 6) this.face = this.vx > 0 ? 1 : -1;
     if (this.tz !== null) this.z += clamp((this.tz - this.z) * 1.3, -90, 90) * dt;
     const there = Math.abs(dx) < 8 && (this.tz === null || Math.abs(this.tz - this.z) < 5);
@@ -607,9 +615,11 @@ const NOTE = ['..xx', '..x.', '..x.', 'xxx.', 'xxx.'];
 export class PetLayer {
   // getScene() describes the page around the pets: { water, paused, lift, minX } and the music:
   //   player         'playing' | 'paused' | 'unknown' (can't tell right now) | 'off' (not our business)
+  //   play           may pets play with the page itself?
   //   song           id of the current song
   //   style, energy  how to dance to it
-  constructor(canvas, getScene, friends = new Friendships()) {
+  // page: the parts of the page pets may play with (see petPlayground.js); left out: they don't
+  constructor(canvas, getScene, friends = new Friendships(), page = null) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.getScene = getScene;
@@ -649,6 +659,9 @@ export class PetLayer {
         self.particles.push(item);
         return item;
       },
+      // Between heights above the floor and positions on the screen
+      heightOf: (y, lane) => self.world.H - 10 - self.lift - lane - y,
+      screenY: (z, lane) => self.world.H - 10 - self.lift - lane - z,
       interrupt: (p) => self.matchmaker.interrupt(p),
       dust: (p, n) => {
         for (let i = 0; i < n; i++) self.world.emit({ type: 'dust', x: p.x + rand(-10, 10), z: 2, lane: p.lane, vx: rand(-22, 22), vz: rand(8, 26), max: rand(0.25, 0.5) });
@@ -661,6 +674,7 @@ export class PetLayer {
       }
     };
     this.matchmaker = new Matchmaker(this.world);
+    this.playground = new Playground(this.world, page, (p) => this.matchmaker.free(p));
     this.resize();
   }
 
@@ -710,6 +724,7 @@ export class PetLayer {
       cancelAnimationFrame(this.raf);
       this.raf = null;
       this.matchmaker.clear();
+      this.playground.stop();
       this.particles = [];
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
@@ -729,6 +744,7 @@ export class PetLayer {
     if (!this.on) return null;
     const s = this.world.size;
     const hits = this.pets.filter((p) => {
+      if (p.passThrough) return false;
       const feet = this.feetY(p);
       return Math.abs(x - this.screenX(p)) < 30 * s && y < feet + 6 && y > feet - 56 * s;
     });
@@ -774,6 +790,7 @@ export class PetLayer {
     this.water = !!s.water;
     this.paused = !!s.paused;
     this.liftTo = s.lift || 0;
+    this.playground.on = !!s.play;
     if (STYLES[s.style]) w.style = s.style;
     w.energy = s.energy ?? 0.7;
     this.listen(s.player || 'unknown', s.song || null);
@@ -834,6 +851,7 @@ export class PetLayer {
       if (this.player === 'unknown' && (this.danceLeft -= dt) <= 0) this.stopDancing();
     }
     this.matchmaker.update(dt, this.pets);
+    this.playground.update(dt, this.pets);
     this.pets.forEach((p) => {
       p.step(dt, w);
       p.lane += (p.laneTo - p.lane) * Math.min(1, dt * 3);
@@ -858,8 +876,9 @@ export class PetLayer {
 
   drawShadow(p) {
     const { ctx, unit, dpr } = this;
-    const ground = (this.world.H - 10 - this.lift - p.lane) * dpr;
     const height = p.z + p.off.rise;
+    if (height > 420) return; // climbing about on the page, far from the floor
+    const ground = (this.world.H - 10 - this.lift - p.lane - Math.min(0, p.z)) * dpr;
     const lift = clamp(1 - height / 170, 0.25, 1);
     const half = Math.round(13 * this.world.size * lift);
     const x = this.screenX(p) * dpr;
@@ -917,6 +936,13 @@ export class PetLayer {
           if (row[rx] === 'x') this.block(x + (rx - 2) * unit, y + ry * unit, 1, 1, o.type === 'note' ? o.color : ry === 1 && rx === 1 ? '#ffd3dc' : '#ff5c7c');
         }
       });
+    } else if (o.type === 'digit') {
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.translate(Math.round(x), Math.round(y));
+      ctx.rotate(o.spin);
+      ctx.drawImage(o.img, (-o.w / 2) * dpr, (-o.h / 2) * dpr, o.w * dpr, o.h * dpr);
+      ctx.restore();
     } else if (o.type === 'flag') {
       // Chequered finish flag, waving
       const s = Math.round(this.world.size * 1.2);
