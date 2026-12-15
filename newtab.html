@@ -12,6 +12,9 @@
   <!-- Main Area: Fullscreen Pixelated Animation Only -->
   <canvas id="pixel-canvas" aria-label="Pixelated mood and day animation"></canvas>
 
+  <!-- Pixel pets walk along the bottom, above the scene and below the controls -->
+  <canvas id="pets-canvas" class="pets-canvas" aria-hidden="true"></canvas>
+
   <!-- Pixel Clock & Greeting (top-left) -->
   <div id="pixel-clock" class="pixel-clock">
     <div class="clock-row">
@@ -35,7 +38,7 @@
   </button>
 
   <!-- Left Bookmarks Sidebar (closed by default) -->
-  <aside id="left-bookmarks-sidebar" class="left-sidebar" aria-hidden="true">
+  <aside id="left-bookmarks-sidebar" class="left-sidebar" aria-hidden="true" inert>
     <div class="sidebar-header">
       <div class="left-sidebar-title">Bookmarks</div>
       <button id="left-sidebar-close" class="icon-btn" type="button" aria-label="Close bookmarks" title="Close (Esc / B)">‹</button>
@@ -79,7 +82,7 @@
   </div>
 
   <!-- Collapsible Sidebar (closed by default) -->
-  <aside id="sidebar" class="sidebar" aria-hidden="true">
+  <aside id="sidebar" class="sidebar" aria-hidden="true" inert>
     <div class="sidebar-header">
       <div class="active-badge">
         <span class="badge-num" id="anim-num">#001/100</span>
@@ -248,6 +251,42 @@
           <button class="mini-btn" type="button" data-size="216">Normal</button>
           <button class="mini-btn" type="button" data-size="288">Fine</button>
         </div>
+      </div>
+    </section>
+
+    <!-- Pixel pets -->
+    <section class="sidebar-section">
+      <div class="section-head">
+        <h2>Pets</h2>
+        <button class="mini-btn" type="button" data-toggle="pets" aria-label="Pets on or off">On</button>
+      </div>
+      <p class="pets-note">Pick one or more. Click a pet to cuddle it.</p>
+      <div id="pet-grid" class="pet-grid" role="group" aria-label="Choose your pets"></div>
+      <div class="setting-row">
+        <span class="setting-label">Pet size</span>
+        <div id="pet-size-group" class="setting-controls">
+          <button class="mini-btn" type="button" data-pet-size="s">Small</button>
+          <button class="mini-btn" type="button" data-pet-size="m">Medium</button>
+          <button class="mini-btn" type="button" data-pet-size="l">Large</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Play with the page</span>
+        <button class="mini-btn" type="button" data-toggle="petPlay" aria-label="Pets play with the page">On</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">When you're not looking</span>
+        <button id="btn-pet-show" class="mini-btn" type="button" title="Closes the sidebar and starts a show now">Show me</button>
+        <button class="mini-btn" type="button" data-toggle="petSecrets" aria-label="Pets put on shows when you are away" title="Leave the tab alone for a minute and they think you are gone">On</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">Dance to music</span>
+        <button class="mini-btn" type="button" data-toggle="petDance" aria-label="Pets dance to music">On</button>
+      </div>
+      <p id="pet-dance-info" class="pets-note pet-dance-info"></p>
+      <div class="pet-friends">
+        <span class="setting-label">Friendships</span>
+        <div id="pet-friends-list"></div>
       </div>
     </section>
 

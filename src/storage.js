@@ -18,6 +18,12 @@ export const DEFAULT_SETTINGS = {
   parallax: true,      // layers shift slightly with the mouse
   glow: true,          // soft glow around lights
   pixelCursor: true,   // pixel-art mouse cursor in the scene's colours
+  pets: true,          // pixel pets walking along the bottom of the page
+  petList: ['cat', 'dog', 'dino'], // which pets are out (ids from src/pets.js)
+  petSize: 's',        // 's' | 'm' | 'l'
+  petPlay: true,       // pets play with the page: knock a digit off the clock, hide behind the sidebar...
+  petSecrets: true,    // pets put on shows when you seem to be away, and freeze when you are back
+  petDance: true,      // pets dance while Spotify plays, in a style that fits the song
   sound: false,        // procedural ambient sound (off by default)
   volume: 0.5,         // ambient sound volume 0..1
   music: false,        // Spotify auto-music for the scene & time of day
@@ -50,7 +56,13 @@ export async function loadSettings() {
   }
 }
 
-export async function saveSettings(partial) {
+// Saving reads all settings, merges and writes them back, so saves must run one at a time.
+// A Web Lock covers every open tab and the popup, not just this page.
+export function saveSettings(partial) {
+  return navigator.locks.request(STORAGE_KEY, () => mergeAndSave(partial));
+}
+
+async function mergeAndSave(partial) {
   const current = await loadSettings();
   const next = { ...current, ...partial };
   if (hasChromeStorage()) {

@@ -3,6 +3,7 @@ const API = 'https://lrclib.net/api';
 const HEADERS = { 'Lrclib-Client': 'MoodPixelTheme/1.0 (personal new tab extension)' };
 const CACHE_KEY = 'lyricsCacheEn'; // English-letters-only lyrics
 const CACHE_MAX = 60;
+const NONE_TTL_MS = 24 * 60 * 60 * 1000; // look again after a day: lyrics may have been added since
 const memory = new Map();
 
 const hasStorage = () => typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
@@ -99,7 +100,7 @@ export function toHinglish(text) {
 }
 
 // Spotify titles often carry extras that LRCLIB doesn't: "Song - From \"Film\"", "(feat. X)", "- Remastered"
-function cleanTitle(title) {
+export function cleanTitle(title) {
   return String(title || '')
     .replace(/\s+-\s+.*$/, '')
     .replace(/\s*[([][^)\]]*[)\]]/g, '')
@@ -108,7 +109,7 @@ function cleanTitle(title) {
 
 async function getJson(url) {
   const res = await fetch(url, { headers: HEADERS });
-  if (res.status === 404) return null;
+  if (res.status === 404 || res.status === 400) return null; // no match for this song
   if (!res.ok) throw new Error(`Lyrics service error ${res.status}`);
   return res.json();
 }
@@ -117,10 +118,15 @@ async function lookup({ title, artist, album, durationMs }) {
   const secs = Math.round((durationMs || 0) / 1000);
   const q = (o) => Object.entries(o).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
   const records = [];
-  const exact = await getJson(`${API}/get?${q({ track_name: title, artist_name: artist, album_name: album || '', duration: secs })}`).catch(() => null);
+  let failure = null; // network or server trouble, as opposed to "no match"
+  const onFail = (e) => {
+    failure = e;
+    return null;
+  };
+  const exact = await getJson(`${API}/get?${q({ track_name: title, artist_name: artist, album_name: album || '', duration: secs })}`).catch(onFail);
   if (exact) records.push(exact);
   for (const name of [...new Set([title, cleanTitle(title)])]) {
-    const list = (await getJson(`${API}/search?${q({ track_name: name, artist_name: artist })}`).catch(() => null)) || [];
+    const list = (await getJson(`${API}/search?${q({ track_name: name, artist_name: artist })}`).catch(onFail)) || [];
     records.push(...list);
     if (list.some((r) => r.syncedLyrics)) break;
   }
@@ -142,16 +148,20 @@ async function lookup({ title, artist, album, durationMs }) {
     lines = lines.map((l) => ({ t: l.t, text: isLatin(l.text) ? l.text : '' }));
     if (lines.some((l) => l.text)) return { status: 'synced', lines };
   }
+  // Without every answer we can't say there are no lyrics: throw, so nothing gets cached
+  if (failure) throw failure;
   if (records.some((r) => r.instrumental)) return { status: 'instrumental' };
   return { status: 'none' };
 }
 
 // { status: 'synced', lines } | { status: 'instrumental' } | { status: 'none' }
+// Throws when the lyrics service can't be reached
 export async function getLyrics(track) {
   const id = track.id || `${track.artist}|${track.title}`;
   if (memory.has(id)) return memory.get(id);
   const cache = (await storageGet(CACHE_KEY)) || {};
-  if (cache[id]) {
+  const stale = cache[id] && cache[id].status === 'none' && Date.now() - (cache[id].at || 0) > NONE_TTL_MS;
+  if (cache[id] && !stale) {
     const val = cache[id].status === 'synced' ? { status: 'synced', lines: cache[id].lines } : { status: cache[id].status };
     memory.set(id, val);
     return val;
