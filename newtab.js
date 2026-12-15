@@ -70,6 +70,7 @@ const transitionSelect = document.getElementById('transition-select');
 const petGrid = document.getElementById('pet-grid');
 const petSizeGroup = document.getElementById('pet-size-group');
 const petFriendsList = document.getElementById('pet-friends-list');
+const btnPetShow = document.getElementById('btn-pet-show');
 const petDanceInfo = document.getElementById('pet-dance-info');
 const toggleButtons = document.querySelectorAll('[data-toggle]');
 const btnSpotifyConnect = document.getElementById('btn-spotify-connect');
@@ -359,7 +360,7 @@ const petPage = {
     if (!currentSettings || !currentSettings.clock || document.body.classList.contains('left-sidebar-open')) return null;
     const digit = digitSlot();
     const shelf = clockGreetCanvas.getBoundingClientRect();
-    return digit && { digit, shelfTop: shelf.top + 2, shelfBottom: shelf.bottom };
+    return digit && { digit, shelfTop: shelf.top + 2, shelfBottom: shelf.bottom, shelfLeft: shelf.left, shelfRight: shelf.right };
   },
   takeDigit() {
     const s = digitTimer ? null : digitSlot();
@@ -439,6 +440,7 @@ const petLayer = new PetLayer(document.getElementById('pets-canvas'), () => {
   return {
     ...danceScene(),
     play: !!currentSettings && currentSettings.petPlay,
+    secrets: !!currentSettings && currentSettings.petSecrets,
     water: !!currentSettings && !!getActiveTheme().water,
     paused: !!currentSettings && Number(currentSettings.speed) === 0,
     // While a song is showing, walk above its progress trail and beside the player box
@@ -521,6 +523,10 @@ petSizeGroup.querySelectorAll('button').forEach((btn) => {
   btn.addEventListener('click', () => savePets({ petSize: btn.dataset.petSize }));
 });
 
+btnPetShow.addEventListener('click', () => {
+  if (petLayer.showMe()) setSidebarOpen(false);
+});
+
 // Show the change at once, then save, so quick clicks on several pets all count
 async function savePets(partial) {
   currentSettings = { ...currentSettings, ...partial };
@@ -539,6 +545,7 @@ function applyPetSettings(s) {
     b.setAttribute('aria-pressed', String(on));
     b.disabled = !s.pets;
   });
+  btnPetShow.disabled = !s.pets || !list.length;
   petSizeGroup.querySelectorAll('button').forEach((b) => {
     b.classList.toggle('active', b.dataset.petSize === (s.petSize || 's'));
     b.disabled = !s.pets;
@@ -1490,6 +1497,22 @@ canvas.addEventListener('click', (e) => {
 });
 
 // Pointer drives parallax and the night lantern
+// Tell the pets that somebody is there. Browsers also report moves when the mouse is still (the page
+// changed under it), and a desk can shake a little: neither counts
+let seenAt = null;
+let hiddenSince = 0;
+window.addEventListener(
+  'pointermove',
+  (e) => {
+    if (seenAt && Math.hypot(e.clientX - seenAt.x, e.clientY - seenAt.y) < 5) return;
+    const first = !seenAt;
+    seenAt = { x: e.clientX, y: e.clientY };
+    if (!first) petLayer.touch();
+  },
+  { capture: true, passive: true }
+);
+['pointerdown', 'keydown', 'wheel'].forEach((type) => window.addEventListener(type, () => petLayer.touch(), { capture: true, passive: true }));
+
 window.addEventListener('pointermove', (e) => {
   engine.setPointer(e.clientX / window.innerWidth, e.clientY / window.innerHeight, true);
   const onScene = e.target === canvas;
@@ -1870,9 +1893,12 @@ npPrev.addEventListener('click', () => playerAction(() => spotify.previous()));
 setInterval(refreshNowPlaying, 5000);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
+    if (hiddenSince) petLayer.welcomeBack((Date.now() - hiddenSince) / 1000);
+    hiddenSince = 0;
     refreshNowPlaying();
     scheduleMusicUpdate();
   } else {
+    hiddenSince = Date.now();
     playerState = 'unknown';
     returnDigit(); // nobody is animating it now
   }

@@ -5,6 +5,7 @@ import { renderPixelText } from './pixelFont.js';
 import { Matchmaker } from './petMeetings.js';
 import { Friendships } from './petFriends.js';
 import { Playground } from './petPlayground.js';
+import { Secrets, AWAY_AFTER } from './petSecrets.js';
 import { STYLES, danceMove } from './petDances.js';
 
 export const PETS = [
@@ -81,6 +82,7 @@ class Pet {
   start(act, { dur = Infinity, tx = null, tz = null, speed = 0, chase = null, stopAt = 4, then = null, anchor = null, routine = 'signature' } = {}) {
     Object.assign(this, { act, t: 0, dur, tx, tz, speed, chase, stopAt, then, routine });
     this.slope = 0; // tilt while climbing
+    this.frozen = false;
     this.anchor = anchor ?? this.x; // dance steps go back and forth around this spot
     this.emitAt = 0;
   }
@@ -185,6 +187,7 @@ class Pet {
   }
 
   step(dt, w) {
+    if (this.frozen) return; // caught in the act
     this.danceStep(dt, w);
     this.t += dt;
     this.clock += dt;
@@ -616,6 +619,7 @@ export class PetLayer {
   // getScene() describes the page around the pets: { water, paused, lift, minX } and the music:
   //   player         'playing' | 'paused' | 'unknown' (can't tell right now) | 'off' (not our business)
   //   play           may pets play with the page itself?
+  //   secrets        may they put on shows when the user seems to be gone?
   //   song           id of the current song
   //   style, energy  how to dance to it
   // page: the parts of the page pets may play with (see petPlayground.js); left out: they don't
@@ -674,7 +678,8 @@ export class PetLayer {
       }
     };
     this.matchmaker = new Matchmaker(this.world);
-    this.playground = new Playground(this.world, page, (p) => this.matchmaker.free(p));
+    this.playground = new Playground(this.world, page, (p) => this.matchmaker.free(p), () => this.secrets.soon);
+    this.secrets = new Secrets(this.world, page, (p) => this.playground.able(p), () => !!this.playground.scene || !!this.matchmaker.party);
     this.resize();
   }
 
@@ -725,6 +730,7 @@ export class PetLayer {
       this.raf = null;
       this.matchmaker.clear();
       this.playground.stop();
+      this.secrets.stop();
       this.particles = [];
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
@@ -737,6 +743,42 @@ export class PetLayer {
     c.y = y;
     c.active = active;
     this.lastMove = performance.now();
+  }
+
+  // Any sign that somebody is there
+  touch() {
+    this.secrets.touch();
+  }
+
+  // Visible again after this many seconds. After a short while that proves nothing: another window may
+  // just have covered this one. So it is not a sign of the user, and the time counts as quiet time
+  welcomeBack(seconds) {
+    if (!this.on || this.paused) return;
+    if (seconds < AWAY_AFTER) {
+      this.secrets.quiet += seconds;
+      return;
+    }
+    this.matchmaker.clear(); // whatever was going on is long over
+    this.playground.stop();
+    if (!this.secrets.welcome(this.pets)) return;
+    const until = rand(8, 12);
+    for (let t = 0; t < until && this.secrets.show; t += 1 / 30) {
+      this.secrets.surprise = 3;
+      this.secrets.grace = 1.3;
+      this.update(1 / 30);
+    }
+  }
+
+  // Start a show at once. Returns false when there is nobody to perform
+  showMe() {
+    if (!this.on || this.paused) return false;
+    this.matchmaker.clear();
+    this.playground.stop();
+    this.secrets.stop();
+    this.pets.forEach((p) => {
+      if (!p.air) p.wait(1); // drop everything
+    });
+    return this.secrets.demo(this.pets);
   }
 
   // The pet under a screen point, front-most first
@@ -768,7 +810,9 @@ export class PetLayer {
     if (!dog || dog.air) return;
     this.matchmaker.interrupt(dog);
     dog.cooldown = 6;
-    dog.start('run', { tx: clamp(x, this.world.minX, this.world.maxX), speed: 260, stopAt: 10, dur: 8, then: () => BRAINS.dog.arrive(dog, this.world) });
+    const come = () => dog.start('run', { tx: clamp(x, this.world.minX, this.world.maxX), speed: 260, stopAt: 10, dur: 8, then: () => BRAINS.dog.arrive(dog, this.world) });
+    if (dog.air) dog.then = come; // was sitting somewhere high up: land first
+    else come();
   }
 
   // Where the pet is drawn. Shadows and clicks use these too
@@ -791,6 +835,7 @@ export class PetLayer {
     this.paused = !!s.paused;
     this.liftTo = s.lift || 0;
     this.playground.on = !!s.play;
+    this.secrets.on = !!s.secrets;
     if (STYLES[s.style]) w.style = s.style;
     w.energy = s.energy ?? 0.7;
     this.listen(s.player || 'unknown', s.song || null);
@@ -850,8 +895,10 @@ export class PetLayer {
       w.beat += (dt * STYLES[w.style].bpm) / 60;
       if (this.player === 'unknown' && (this.danceLeft -= dt) <= 0) this.stopDancing();
     }
+    this.matchmaker.hold = this.secrets.soon;
     this.matchmaker.update(dt, this.pets);
     this.playground.update(dt, this.pets);
+    this.secrets.update(dt, this.pets);
     this.pets.forEach((p) => {
       p.step(dt, w);
       p.lane += (p.laneTo - p.lane) * Math.min(1, dt * 3);

@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   petList: ['cat', 'dog', 'dino'], // which pets are out (ids from src/pets.js)
   petSize: 's',        // 's' | 'm' | 'l'
   petPlay: true,       // pets play with the page: knock a digit off the clock, hide behind the sidebar...
+  petSecrets: true,    // pets put on shows when you seem to be away, and freeze when you are back
   petDance: true,      // pets dance while Spotify plays, in a style that fits the song
   sound: false,        // procedural ambient sound (off by default)
   volume: 0.5,         // ambient sound volume 0..1

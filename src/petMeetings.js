@@ -189,7 +189,7 @@ export class Gathering {
     const height = clamp(speed / 5, 12, 34);
     const airTime = 2 * Math.sqrt((2 * height) / 900);
     for (let i = 0; i < 24 && Math.abs(to - p.x) > 6 && !late(); i++) {
-      const reach = clamp(speed * (airTime + 0.1), 26, 110);
+      const reach = clamp(speed * (airTime + 0.1), 26, speed > 230 ? 260 : 110); // longer leaps in a race
       const dx = clamp(to - p.x, -reach, reach);
       p.jump(dx, height);
       yield () => !p.air;
@@ -587,6 +587,7 @@ export class Matchmaker {
     this.met = new Map(); // "cat+dog" -> when they last met in this tab
     this.clock = 0;
     this.nextAt = rand(4, 8); // the first one soon, so you get to see it
+    this.hold = false; // true: start nothing new, everybody is needed elsewhere
     this.party = null;
     this.danced = 0; // seconds of music in this tab
     this.partyAt = rand(13, 17);
@@ -610,7 +611,7 @@ export class Matchmaker {
       }
       return true;
     });
-    if (this.clock < this.nextAt || this.active.length >= (pets.length >= 6 ? 2 : 1)) return;
+    if (this.hold || this.clock < this.nextAt || this.active.length >= (pets.length >= 6 ? 2 : 1)) return;
     this.nextAt = this.clock + 1; // nobody free right now: look again shortly
     const pair = this.findPair(pets);
     if (pair) this.begin(...pair);
@@ -623,7 +624,7 @@ export class Matchmaker {
       if (!this.party.step(dt)) this.endParty();
       return;
     }
-    if (!this.world.music || this.danced < this.partyAt) return;
+    if (!this.world.music || this.danced < this.partyAt || this.hold) return;
     const guests = pets.filter((p) => this.free(p) || (!p.meeting && !p.air && p.act === 'dance'));
     if (guests.length >= 2) this.startParty(guests);
   }

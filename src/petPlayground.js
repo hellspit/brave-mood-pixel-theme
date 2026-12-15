@@ -9,10 +9,11 @@ const GRAVITY = 900;
 const UPRIGHT = 0;
 const UP_THE_WALL = -Math.PI / 2; // nose up, feet against the left edge of the screen
 
-class Prank extends Gathering {
-  constructor(star, w, page) {
-    super([star], w);
-    this.star = star;
+// One or more pets doing something on the page itself. The first one is the star
+export class Prank extends Gathering {
+  constructor(cast, w, page) {
+    super(cast, w);
+    this.star = cast[0];
     this.page = page;
     this.dt = 0;
     this.script = new Script(this.play());
@@ -55,8 +56,9 @@ class Prank extends Gathering {
     p.meeting = this;
   }
 
-  // Move freely over the page to to() = { x, y } (where the feet go, in screen px)
-  *glide(p, to, speed, act = 'walk', slope = UPRIGHT) {
+  // Move freely over the page to to() = { x, y } (where the feet go, in screen px).
+  // face: look this way instead of where it is going
+  *glide(p, to, speed, act = 'walk', slope = UPRIGHT, face = 0) {
     const { w } = this;
     p.start(p.flies ? 'hover' : act);
     p.slope = slope;
@@ -71,7 +73,8 @@ class Prank extends Gathering {
         p.x += (dx / far) * move;
         p.z += (dz / far) * move;
         p.gait += move / (act === 'run' ? 11 : 6.5) / w.size;
-        if (slope === UPRIGHT && Math.abs(dx) > 2) p.face = dx > 0 ? 1 : -1;
+        if (face) p.face = face;
+        else if (slope === UPRIGHT && Math.abs(dx) > 2) p.face = dx > 0 ? 1 : -1;
       }
       return far - move < 1;
     };
@@ -89,6 +92,22 @@ class Prank extends Gathering {
   }
 }
 
+// Standing height next to the clock: on top of the greeting, or lower if the head wouldn't fit
+export function ledge(clock, w) {
+  const tall = 68 * w.size;
+  return clock.shelfTop >= tall ? clock.shelfTop : Math.min(tall, clock.shelfBottom);
+}
+
+// Up the left edge of the screen, then along the top of the greeting to spot()
+export function* climbTo(prank, p, spot) {
+  const { w, page } = prank;
+  const wall = 34 * w.size;
+  yield* prank.glide(p, () => ({ x: wall, y: w.screenY(0, p.lane) }), 220, 'run');
+  p.face = -1;
+  yield* prank.glide(p, () => page.clock() && { x: wall, y: ledge(page.clock(), w) }, 300, 'run', UP_THE_WALL);
+  if (page.clock()) yield* prank.glide(p, spot, 70);
+}
+
 // ---------- Who pushed that digit? ----------
 class ClockPrank extends Prank {
   static needs = ['cat', 'dragon'];
@@ -97,8 +116,8 @@ class ClockPrank extends Prank {
     return !!page.clock();
   }
 
-  constructor(star, w, page, findHelper) {
-    super(star, w, page);
+  constructor(cast, w, page, findHelper) {
+    super(cast, w, page);
     this.findHelper = findHelper;
     this.digit = null;
     this.carrier = null;
@@ -128,15 +147,9 @@ class ClockPrank extends Prank {
     yield 0.6;
   }
 
-  // Up the edge of the screen, then along the top of the greeting
   *climb(cat) {
-    const { w, page } = this;
-    const wall = 34 * w.size;
-    yield* this.glide(cat, () => ({ x: wall, y: w.screenY(0, cat.lane) }), 220, 'run');
-    cat.face = -1;
-    yield* this.glide(cat, () => page.clock() && { x: wall, y: this.ledge() }, 300, 'run', UP_THE_WALL);
-    if (!page.clock()) return;
-    yield* this.glide(cat, () => this.beside(26), 70);
+    yield* climbTo(this, cat, () => this.beside(26));
+    if (!this.page.clock()) return;
     cat.face = -1;
     this.pause(cat, 'sit');
     yield 0.9;
@@ -153,16 +166,9 @@ class ClockPrank extends Prank {
     yield* this.glide(dragon, () => this.beside(26), 160); // bump
   }
 
-  // Standing height next to the clock: on top of the greeting, or lower if the head wouldn't fit
-  ledge() {
-    const c = this.page.clock();
-    const tall = 68 * this.w.size;
-    return c.shelfTop >= tall ? c.shelfTop : Math.min(tall, c.shelfBottom);
-  }
-
   beside(gap) {
     const c = this.page.clock();
-    return c && { x: c.digit.x + c.digit.w / 2 + gap * this.w.size, y: this.ledge() };
+    return c && { x: c.digit.x + c.digit.w / 2 + gap * this.w.size, y: ledge(c, this.w) };
   }
 
   // The page hands over its last digit and leaves the place empty
@@ -366,10 +372,11 @@ const CLOCK_EVERY = 150; // seconds; people do want to read it
 
 // Decides when somebody gets an idea
 export class Playground {
-  constructor(world, page, free) {
+  constructor(world, page, free, busy) {
     this.world = world;
     this.page = page;
     this.free = free;
+    this.busy = busy; // are pets performing already?
     this.on = false;
     this.scene = null;
     this.last = null;
@@ -386,12 +393,10 @@ export class Playground {
       if (!this.on || gone || !this.scene.step(dt)) this.stop();
       return;
     }
-    if (!this.on || this.clock < this.nextAt) return;
+    if (!this.on || this.clock < this.nextAt || this.busy()) return;
     this.nextAt = this.clock + 1; // nobody has time: ask again shortly
     const ideas = [];
-    // Even in the middle of a nap or a dance
-    const able = (p) => this.free(p) || (!p.meeting && !p.air && (p.act === 'sleep' || p.act === 'dance'));
-    pets.filter(able).forEach((p) => {
+    pets.filter((p) => this.able(p)).forEach((p) => {
       PRANKS.forEach((Kind) => {
         if (!Kind.needs.includes(p.kind) || !Kind.possible(p, this.world, this.page)) return;
         if (Kind === ClockPrank && this.clock < this.clockAt) return;
@@ -403,10 +408,15 @@ export class Playground {
     if (pick) this.begin(pick.Kind, pick.p, pets);
   }
 
+  // Free, or in the middle of nothing more than a nap or a dance
+  able(p) {
+    return this.free(p) || (!p.meeting && !p.air && (p.act === 'sleep' || p.act === 'dance'));
+  }
+
   begin(Kind, p, pets) {
     this.last = Kind;
     if (Kind === ClockPrank) this.clockAt = this.clock + CLOCK_EVERY;
-    this.scene = new Kind(p, this.world, this.page, (digit) => this.findHelper(digit, pets, p));
+    this.scene = new Kind([p], this.world, this.page, (digit) => this.findHelper(digit, pets, p));
     return this.scene;
   }
 
