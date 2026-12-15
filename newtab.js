@@ -1380,21 +1380,23 @@ document.documentElement.addEventListener('mouseleave', pointerLeft);
 document.addEventListener('keydown', (e) => {
   const activeTag = document.activeElement?.tagName;
   const typing = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+  // Ctrl / Alt / Cmd combinations belong to the browser (Ctrl+L = address bar)
+  const plain = !typing && !e.ctrlKey && !e.altKey && !e.metaKey;
   if (e.key === 'Escape') {
     if (document.body.classList.contains('sidebar-open')) setSidebarOpen(false);
     if (document.body.classList.contains('left-sidebar-open')) setLeftSidebarOpen(false);
-  } else if (!typing && (e.key === 's' || e.key === 'S')) {
+  } else if (plain && (e.key === 's' || e.key === 'S')) {
     e.preventDefault();
     setSidebarOpen(!document.body.classList.contains('sidebar-open'));
-  } else if (!typing && (e.key === 'l' || e.key === 'L') && currentSettings && !e.repeat) {
+  } else if (plain && (e.key === 'l' || e.key === 'L') && currentSettings && !e.repeat) {
     // Shuffle to a random scene, like the Shuffle buttons
     e.preventDefault();
     const pick = pickRandomScene(currentSettings.rotatePool || 'all', getActiveTheme());
     selectTheme(pick.sel);
-  } else if (!typing && (e.key === 'b' || e.key === 'B')) {
+  } else if (plain && (e.key === 'b' || e.key === 'B')) {
     e.preventDefault();
     setLeftSidebarOpen(!document.body.classList.contains('left-sidebar-open'));
-  } else if (!typing && spotify.connected && !e.ctrlKey && !e.altKey && !e.metaKey) {
+  } else if (plain && spotify.connected) {
     // Music keys: Space play/pause, Shift+Left/Right previous/next song
     if (e.code === 'Space') {
       e.preventDefault();
