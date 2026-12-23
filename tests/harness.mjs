@@ -97,7 +97,8 @@ export async function start({ width = 1920, height = 1080 } = {}) {
   };
   const done = async () => {
     check('no page errors', errs.length === 0, errs.length ? errs.slice(0, 3) : '');
-    await cmd('Browser.close').catch(() => {});
+    // The browser may be gone before it answers
+    await Promise.race([cmd('Browser.close').catch(() => {}), sleep(3000)]);
     server.close();
     await Promise.race([new Promise((r) => child.on('exit', r)), sleep(3000)]);
     try {
