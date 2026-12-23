@@ -1,5 +1,6 @@
 import { MOODS } from './themes.js';
 import { PixelPen, hexToRgb, mixHex, rgba, hash, isNightTheme } from './pixelHelpers.js';
+import { Aurora } from './aurora.js';
 import { CafeSimulation } from './cafeLayouts.js';
 import { fontSupports, renderPixelText } from './pixelFont.js';
 import { renderDisneyInterior, renderStadiumInterior } from './interiors.js';
@@ -28,6 +29,7 @@ export class PixelEngine {
     this.skyCanvas = document.createElement('canvas');
     this.skyCtx = this.skyCanvas.getContext('2d', { alpha: false });
     this.cafeSim = new CafeSimulation();
+    this.aurora = new Aurora();
 
     this.theme = null;
     this.W = 384;
@@ -1261,18 +1263,6 @@ export class PixelEngine {
         }
         break;
       }
-      case 'aurora': {
-        for (let x = 0; x < W; x += 2) {
-          const wave = Math.sin(x * 0.03 + t * 1.4) * 11 + Math.cos(x * 0.012 - t) * 8;
-          const y0 = Math.floor(H * 0.15 + wave);
-          const h = Math.floor(26 + Math.sin(x * 0.045 + t * 2) * 11);
-          for (let dy = 0; dy < h; dy += 2) {
-            const col = dy < h * 0.45 ? palette.accent : palette.accent2;
-            this.px(x, y0 + dy, 2, 2, rgba(col, 0.38 * (1 - dy / h)));
-          }
-        }
-        break;
-      }
       case 'lighthouseBeam': {
         const lx = Math.floor(W * 0.13) + 6;
         const ly = hy - 83;
@@ -1704,18 +1694,21 @@ export class PixelEngine {
     const dst = this.bctx.createImageData(W, waterH);
     const tint = hexToRgb(this.theme.palette.ground[0]);
     const spec = hexToRgb(this.theme.palette.accent);
+    const glints = this.theme.calmWater ? 0.96 : 0.92;
+    const calm = this.theme.sprite === 'aurora' ? 0.25 : 0; // an aurora lies still on the water and fades towards the bottom
 
     for (let y = 0; y < waterH; y++) {
       const mirrorY = Math.max(0, hy - 1 - Math.floor((y / waterH) * (hy * 0.82)));
-      const shift = Math.round(Math.sin(y * 0.34 + this.time * 4.0) * (1 + y * 0.04));
+      const shift = Math.round(Math.sin(y * 0.34 + this.time * 4.0) * (calm ? 1 : 1 + y * 0.04));
+      const keep = 0.72 - (calm * y) / waterH;
       for (let x = 0; x < W; x++) {
         const sx = (x + shift + W) % W;
         const sOff = (mirrorY * W + sx) * 4;
         const dOff = (y * W + x) * 4;
-        const isGlint = (y + Math.floor(this.time * 5)) % 9 === 0 && hash(x * 0.7 + y) > 0.92;
-        const r = Math.round(src.data[sOff] * 0.72 + tint[0] * 0.28);
-        const g = Math.round(src.data[sOff + 1] * 0.72 + tint[1] * 0.28);
-        const b = Math.round(src.data[sOff + 2] * 0.72 + tint[2] * 0.28);
+        const isGlint = (y + Math.floor(this.time * 5)) % 9 === 0 && hash(x * 0.7 + y) > glints;
+        const r = Math.round(src.data[sOff] * keep + tint[0] * (1 - keep));
+        const g = Math.round(src.data[sOff + 1] * keep + tint[1] * (1 - keep));
+        const b = Math.round(src.data[sOff + 2] * keep + tint[2] * (1 - keep));
         dst.data[dOff] = isGlint ? Math.min(255, Math.round(r * 0.5 + spec[0] * 0.5)) : r;
         dst.data[dOff + 1] = isGlint ? Math.min(255, Math.round(g * 0.5 + spec[1] * 0.5)) : g;
         dst.data[dOff + 2] = isGlint ? Math.min(255, Math.round(b * 0.5 + spec[2] * 0.5)) : b;
@@ -1832,6 +1825,8 @@ export class PixelEngine {
     const mid = this.layerOffset(2);
     const near = this.layerOffset(3);
     this.drawSkyCached();
+    // Behind the moon and the clouds
+    if (this.theme.sprite === 'aurora') this.withOffset(far, () => this.aurora.draw(this.bctx, this.W, this.horizonY(), this.time, this.theme.palette));
     this.withOffset(far, () => this.drawCelestial());
     this.withOffset(far, () => this.drawClouds());
     this.withOffset(mid, () => this.drawBackdrop());

@@ -598,7 +598,7 @@ export const ANIMATIONS = [
   }),
 
   // ======================== #50 BONUS SPECIAL ========================
-  def(50, null, 'special', 'Pixel Zenith Sanctuary', 'arcade', 'aurora', 'shootingStars', 'planet', true, {
+  { ...def(50, null, 'special', 'Pixel Zenith Sanctuary', 'arcade', 'aurora', 'shootingStars', 'planet', true, {
     sky: ['#07031a', '#1b0b42', '#3b1578', '#8325ab'],
     ground: ['#160936', '#0d0421', '#050110'],
     accent: '#00f5d4',
@@ -608,7 +608,7 @@ export const ANIMATIONS = [
     uiText: '#ffffff',
     uiMuted: '#c7b3eb',
     uiBorder: '#00f5d4'
-  }),
+  }), calmWater: true },
   ...EXTRA_ENVIRONMENTS
 ];
 

@@ -47,4 +47,9 @@ window.fetch=u=>Promise.resolve(u.includes('/get?')?new Response('',{status:404}
 window.fetch=F;return out`);
 check('lyrics recover after being offline', lyrics.offline === 'throws' && lyrics.back === 'synced', lyrics);
 
+const aurora = await ev(`const {Aurora}=await import('/src/aurora.js');const {ANIMATIONS}=await import('/src/themes.js');const out={n:0,darker:0,lit:[],muddy:0};
+const c=document.createElement('canvas');c.width=390;c.height=222;const g=c.getContext('2d',{willReadFrequently:true});const a=new Aurora();
+for(const th of ANIMATIONS.filter(t=>t.sprite==='aurora'))for(const t of [0,40,300]){out.n++;g.fillStyle='#1b0b42';g.fillRect(0,0,390,222);a.draw(g,390,146,t,th.palette);const d=g.getImageData(0,0,390,146).data;let lit=0;
+for(let i=0;i<d.length;i+=4){if(d[i]<26||d[i+1]<10||d[i+2]<65)out.darker++;if(d[i+1]>40)lit++;if(d[i]>d[i+2])out.muddy++}out.lit.push(+(lit/390/146).toFixed(2))}return out`);
+check('the aurora adds cold light to part of the sky and never darkens it', aurora.n >= 15 && !aurora.darker && !aurora.muddy && aurora.lit.every((v) => v > 0.05 && v < 0.75), aurora);
 await done();
