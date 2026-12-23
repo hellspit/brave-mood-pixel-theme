@@ -135,11 +135,11 @@ const L=mk(IDS,{scene:{player:'playing',song:'a',style:'rock',energy:1}});land(L
 return out`);
 console.log(JSON.stringify(evening));
 check('30 minutes of music: nobody stuck or off screen', !evening.bad.length, evening.bad);
-const musical = ['1', '2', '3', '12'].map((k) => evening[`${k} music`]);
+const musical = ['1', '2', '3', '20'].map((k) => evening[`${k} music`]);
 check('they dance about a third of the time', musical.every((m) => m.dance > 0.2 && m.dance < 0.45), musical.map((m) => m.dance));
 check('parties start, and soon', musical.slice(1).every((m) => m.parties >= 12 && m.first < 40));
-check('meetings go on', ['2', '3', '12'].every((k) => evening[`${k} music`].meetings > evening[`${k} quiet`].meetings * 0.6));
-check('12 dancing pets stay cheap', evening.ms < 8, `${evening.ms} ms`);
+check('meetings go on', ['2', '3', '20'].every((k) => evening[`${k} music`].meetings > evening[`${k} quiet`].meetings * 0.6));
+check('every pet dancing at once stays cheap', evening.ms < 8, `${evening.ms} ms`);
 
 // ---------- The real page, with a pretend Spotify ----------
 await load({ petList: ['cat', 'dog', 'dino', 'bunny', 'fox', 'panda', 'penguin'], worldId: 110 });

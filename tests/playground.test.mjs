@@ -12,7 +12,7 @@ const world=(list,{size='s',clock='m',music=false,open=false,scene={}}={})=>{
   player:()=>st.music?{x:16,y:956,w:300,h:60}:null,sidebar:()=>st.open?{open:true,x:1580,y:0,w:340,h:1080}:{open:false,x:1810,y:16,w:94,h:34}};
  const L=new PetLayer(document.createElement('canvas'),()=>({play:true,minX:st.music?356:0,lift:st.music?75:0,...scene}),undefined,page);
  L.lift=st.music?75:0;L.configure({on:false,list,size});L.on=true;L.sampleScene();land(L);L.matchmaker.nextAt=1e9;return [L,st,page]};
-const settle=(L,bad,tag)=>{run(L,14,()=>{L.playground.nextAt=1e9;L.matchmaker.nextAt=1e9});for(const p of L.pets)if(p.meeting||!isFinite(p.x+p.z)||(!p.flies&&!p.air&&p.z!==0)||p.x<L.world.minX-25||p.x>L.world.maxX+25||p.passThrough)bad.push([tag,p.kind,p.act,p.x|0,p.z|0])};
+const settle=(L,bad,tag)=>{run(L,14,()=>{L.playground.nextAt=1e9;L.matchmaker.nextAt=1e9});for(const p of L.pets)if(p.meeting||!isFinite(p.x+p.z)||(!p.flies&&!p.air&&p.act!=='thread'&&p.z!==0)||p.x<L.world.minX-25||p.x>L.world.maxX+25||p.passThrough)bad.push([tag,p.kind,p.act,p.x|0,p.z|0])};
 const digits=L=>L.particles.filter(o=>o.type==='digit').length;
 `;
 
@@ -51,11 +51,11 @@ return {bad:bad.slice(0,6),behind,under}`);
 check('the ghost peeks and the turtle sleeps under the player', !others.bad.length && others.behind > 100 && others.under > 100, others);
 
 const pace = await ev(`${FAKE}
-const out={bad:[]};for(const list of [['cat','dog','dino'],IDS]){const [L,st]=world(list,{music:true,scene:{player:'playing',song:'a',style:'party',energy:.8}});L.matchmaker.nextAt=5;let pranks=0,first=0,clocks=[],T=0,meet=0,gone=0;const B=L.playground.begin.bind(L.playground);L.playground.begin=(K,...a)=>{pranks++;first||=T;if(K.name==='ClockPrank')clocks.push(T);return B(K,...a)};const M=L.matchmaker.begin.bind(L.matchmaker);L.matchmaker.begin=(...a)=>{meet++;return M(...a)};
+const out={bad:[]};for(const list of [['cat','dog','dino'],IDS]){const [L,st]=world(list,{music:true,scene:{player:'playing',song:'a',style:'party',energy:.8}});L.matchmaker.nextAt=5;let pranks=0,first=0,clocks=[],T=0,meet=0,gone=0;const B=L.playground.begin.bind(L.playground);L.playground.begin=(K,...a)=>{pranks++;first||=T;if(K.usesClock)clocks.push(T);return B(K,...a)};const M=L.matchmaker.begin.bind(L.matchmaker);L.matchmaker.begin=(...a)=>{meet++;return M(...a)};
  run(L,1800,t=>{T=t;if(st.lent)gone++;for(const p of L.pets)if(!isFinite(p.x+p.z)||p.x<-5||p.x>1930||p.z>1100||p.t>95)out.bad.push([p.kind,p.act,p.x|0,p.z|0,p.t|0])});
  out[list.length]={pranks,first:first|0,clocks:clocks.length,closest:Math.min(...clocks.slice(1).map((t,i)=>t-clocks[i]))|0,meetings:+(meet/30).toFixed(1),party:+(gone/30/18).toFixed(1)+'% missing'}}
 out.bad=out.bad.slice(0,5);return out`);
-check('half an hour of everything together', !pace.bad.length && [3, 12].every((n) => pace[n].pranks >= 5 && pace[n].first < 60 && pace[n].closest >= 149 && pace[n].meetings > 1), pace);
+check('half an hour of everything together', !pace.bad.length && [3, 20].every((n) => pace[n].pranks >= 5 && pace[n].first < 60 && pace[n].closest >= 149 && pace[n].meetings > 1), pace);
 
 // ---------- The real page ----------
 await load({ petList: ['cat', 'dog', 'panda'], worldId: 110 }, 1500);

@@ -18,11 +18,11 @@ check('switching pets off clears them', (await saved()).pets === false && (await
 // ---------- Everyday life ----------
 const life = await ev(`${SIM}
 const L=mk(IDS),bad=[];
-run(L,1200,t=>{if(t%7<.03)L.setPointer(Math.random()*1920,1080-Math.random()*300,Math.random()<.7);if(t%23<.03)L.call(Math.random()*1920);if(t%11<.03)L.pets[(t|0)%12].cuddle(L.world);
+run(L,1200,t=>{if(t%7<.03)L.setPointer(Math.random()*1920,1080-Math.random()*300,Math.random()<.7);if(t%23<.03)L.call(Math.random()*1920);if(t%11<.03)L.pets[(t|0)%IDS.length].cuddle(L.world);
  for(const p of L.pets)if(!isFinite(p.x+p.z+p.gait+p.alpha)||p.x<10||p.x>1910||p.z<-1||p.z>700||p.t>90)bad.push([p.kind,p.act,p.x|0,p.z|0,p.t|0])});
 const s=performance.now();for(let i=0;i<60;i++)L.draw();return {bad:bad.slice(0,5),ms:(performance.now()-s)/60}`);
-check('20 simulated minutes with 12 pets: nobody stuck or off screen', !life.bad.length, life.bad);
-check('drawing 12 pets stays cheap', life.ms < 8, `${life.ms.toFixed(1)} ms`);
+check('20 simulated minutes with every pet: nobody stuck or off screen', !life.bad.length, life.bad);
+check('drawing every pet at once stays cheap', life.ms < 8, `${life.ms.toFixed(1)} ms`);
 
 const call = await ev(`${SIM}
 let ok=0;const n=100;for(let i=0;i<n;i++){const L=mk(['dog','cat']);land(L);const [d,c]=L.pets;if(i%2){c.x=Math.min(1800,d.x+200);L.matchmaker.begin(d,c);run(L,1+i/30)}
@@ -32,19 +32,19 @@ check('the dog always comes to a click, even mid-meeting', call === '100/100', c
 // ---------- Meetings ----------
 const meet = await ev(`${SIM}
 const bad=[];let longest=0;
-for(let i=0;i<12;i++)for(let j=i+1;j<12;j++)for(const o of ['stroll','chase','calm','shy','proud'])for(const [size,ax,bx] of [['s',700,1000],['l',50,90],['l',1840,1800]]){
+for(let i=0;i<IDS.length;i++)for(let j=i+1;j<IDS.length;j++)for(const o of ['stroll','chase','calm','shy','proud'])for(const [size,ax,bx] of [['s',700,1000],['l',50,90],['l',1840,1800]]){
  const L=mk([IDS[i],IDS[j]],{size});land(L);const [a,b]=L.pets;a.x=ax;b.x=bx;const m=L.matchmaker.begin(a,b,{outcome:o});
  const t=run(L,60,()=>{L.matchmaker.nextAt=1e9;if(!isFinite(a.x+b.x)||a.x<20||a.x>1900||b.x<20||b.x>1900)bad.push(['pos',a.kind,b.kind,o]);return !!a.meeting});
  longest=Math.max(longest,t);if(a.meeting||b.meeting)bad.push(['stuck',a.kind,b.kind,o])}
 return {bad:bad.slice(0,6),longest}`);
-check('all 66 pairs finish every kind of meeting', !meet.bad.length && meet.longest < 45, meet);
+check('all 190 pairs finish every kind of meeting', !meet.bad.length && meet.longest < 45, meet);
 
 const special = await ev(`${SIM}
 const bad=[];let wins=0,races=0;
-for(const [x,y] of [['cat','dog'],['bunny','turtle'],['dino','dragon'],...IDS.filter(i=>i!=='ghost').map(i=>['ghost',i])])for(const size of ['s','l'])for(const [ax,bx] of [[700,1000],[50,110],[1840,1790]])for(const pts of [0,20])for(let r=0;r<3;r++){
+for(const [x,y] of [['cat','dog'],['bunny','turtle'],['dino','dragon'],['raccoon','panda'],['raccoon','dog'],['raccoon','fox'],['sloth','turtle'],['spider','cat'],['spider','frog'],['mole','bunny'],['robot','dino'],['chameleon','frog'],['octopus','chameleon'],...IDS.filter(i=>i!=='ghost').map(i=>['ghost',i]),...IDS.filter(i=>i!=='ghost'&&i!=='slime').map(i=>['slime',i])])for(const size of ['s','l'])for(const [ax,bx] of [[700,1000],[50,110],[1840,1790]])for(const pts of [0,20])for(let r=0;r<3;r++){
  const L=mk([x,y],{size});if(pts)L.world.friends.add(x,y,pts);land(L);const [a,b]=L.pets;a.x=ax;b.x=bx;const before=L.world.friends.points(x,y);let won=0;L.matchmaker.begin(a,b,{special:true});
  run(L,60,()=>{L.matchmaker.nextAt=1e9;if(x==='bunny'&&!won&&L.particles.some(o=>o.text==='yay!')){won=1;races++;const f=L.particles.find(o=>o.type==='flag');if(Math.abs(f.x-b.x)<Math.abs(f.x-a.x))wins++}return !!a.meeting});
- const got=L.world.friends.points(x,y)-before;if(a.meeting||got<1||got>3)bad.push([x,y,got]);run(L,1,()=>{L.matchmaker.nextAt=1e9});if(L.particles.some(o=>o.type==='flag'))bad.push('flag left behind')}
+ const got=L.world.friends.points(x,y)-before;if(a.meeting||got<1||got>3)bad.push([x,y,got]);run(L,1,()=>{L.matchmaker.nextAt=1e9});if(L.particles.some(o=>o.type==='flag'||o.type==='item'))bad.push('something left behind');if([a,b].some(p=>p.carry||p.as||p.wear&&p.kind!=='chameleon'))bad.push(['still dressed up',x,y])}
 return {bad:bad.slice(0,6),race:wins===races&&races>0}`);
 check('special scenes finish and earn points', !special.bad.length, special.bad);
 check('the turtle always wins', special.race);

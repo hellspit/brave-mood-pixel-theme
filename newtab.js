@@ -449,6 +449,7 @@ const petLayer = new PetLayer(document.getElementById('pets-canvas'), () => {
     play: !!currentSettings && currentSettings.petPlay,
     secrets: !!currentSettings && currentSettings.petSecrets,
     water: !!currentSettings && !!getActiveTheme().water,
+    tint: currentSettings ? getActiveTheme().palette.ground[1] : null,
     paused: !!currentSettings && Number(currentSettings.speed) === 0,
     // While a song is showing, walk above its progress trail and beside the player box
     lift: song ? window.innerHeight * 0.07 : 0,
