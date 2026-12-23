@@ -37,11 +37,11 @@ for(let i=0;i<IDS.length;i++)for(let j=i+1;j<IDS.length;j++)for(const o of ['str
  const t=run(L,60,()=>{L.matchmaker.nextAt=1e9;if(!isFinite(a.x+b.x)||a.x<20||a.x>1900||b.x<20||b.x>1900)bad.push(['pos',a.kind,b.kind,o]);return !!a.meeting});
  longest=Math.max(longest,t);if(a.meeting||b.meeting)bad.push(['stuck',a.kind,b.kind,o])}
 return {bad:bad.slice(0,6),longest}`);
-check('all 190 pairs finish every kind of meeting', !meet.bad.length && meet.longest < 45, meet);
+check('all 276 pairs finish every kind of meeting', !meet.bad.length && meet.longest < 45, meet);
 
 const special = await ev(`${SIM}
 const bad=[];let wins=0,races=0;
-for(const [x,y] of [['cat','dog'],['bunny','turtle'],['dino','dragon'],['raccoon','panda'],['raccoon','dog'],['raccoon','fox'],['sloth','turtle'],['spider','cat'],['spider','frog'],['mole','bunny'],['robot','dino'],['chameleon','frog'],['octopus','chameleon'],...IDS.filter(i=>i!=='ghost').map(i=>['ghost',i]),...IDS.filter(i=>i!=='ghost'&&i!=='slime').map(i=>['slime',i])])for(const size of ['s','l'])for(const [ax,bx] of [[700,1000],[50,110],[1840,1790]])for(const pts of [0,20])for(let r=0;r<3;r++){
+for(const [x,y] of [['cat','dog'],['bunny','turtle'],['dino','dragon'],['raccoon','panda'],['raccoon','dog'],['raccoon','fox'],['sloth','turtle'],['spider','cat'],['spider','frog'],['mole','bunny'],['robot','dino'],['chameleon','frog'],['crow','raccoon'],['woodpecker','sloth'],['woodpecker','robot'],['pigeon','dog'],['eagle','pigeon'],['octopus','chameleon'],...IDS.filter(i=>i!=='ghost').map(i=>['ghost',i]),...IDS.filter(i=>i!=='ghost'&&i!=='slime').map(i=>['slime',i])])for(const size of ['s','l'])for(const [ax,bx] of [[700,1000],[50,110],[1840,1790]])for(const pts of [0,20])for(let r=0;r<3;r++){
  const L=mk([x,y],{size});if(pts)L.world.friends.add(x,y,pts);land(L);const [a,b]=L.pets;a.x=ax;b.x=bx;const before=L.world.friends.points(x,y);let won=0;L.matchmaker.begin(a,b,{special:true});
  run(L,60,()=>{L.matchmaker.nextAt=1e9;if(x==='bunny'&&!won&&L.particles.some(o=>o.text==='yay!')){won=1;races++;const f=L.particles.find(o=>o.type==='flag');if(Math.abs(f.x-b.x)<Math.abs(f.x-a.x))wins++}return !!a.meeting});
  const got=L.world.friends.points(x,y)-before;if(a.meeting||got<1||got>3)bad.push([x,y,got]);run(L,1,()=>{L.matchmaker.nextAt=1e9});if(L.particles.some(o=>o.type==='flag'||o.type==='item'))bad.push('something left behind');if([a,b].some(p=>p.carry||p.as||p.wear&&p.kind!=='chameleon'))bad.push(['still dressed up',x,y])}

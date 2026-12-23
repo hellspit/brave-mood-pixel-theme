@@ -284,6 +284,18 @@
         <button class="mini-btn" type="button" data-toggle="petDance" aria-label="Pets dance to music">On</button>
       </div>
       <p id="pet-dance-info" class="pets-note pet-dance-info"></p>
+      <div class="setting-row">
+        <span class="setting-label">Photo album</span>
+        <button id="btn-album" class="mini-btn" type="button">Open</button>
+        <button class="mini-btn" type="button" data-toggle="petPhotos" aria-label="Take photos of funny moments" title="Takes a picture when something funny happens. Photos stay on this computer">On</button>
+      </div>
+      <div id="wardrobe" class="wardrobe">
+        <span class="setting-label">Wardrobe</span>
+        <p class="pets-note">Choose a pet, then a costume. Each one comes with a trick: click the pet to see it.</p>
+        <div id="wardrobe-pets" class="wardrobe-pets" role="group" aria-label="Pet to dress"></div>
+        <div id="wardrobe-costumes" class="pet-grid" role="group" aria-label="Costumes"></div>
+        <button id="btn-dress-all" class="mini-btn" type="button">Surprise me: dress everybody</button>
+      </div>
       <div class="pet-friends">
         <span class="setting-label">Friendships</span>
         <div id="pet-friends-list"></div>
@@ -430,6 +442,17 @@
     </section>
     </div>
   </aside>
+
+  <!-- Photo album of the pets -->
+  <dialog id="album" class="album" aria-labelledby="album-title">
+    <div class="album-head">
+      <h2 id="album-title">Photo album</h2>
+      <span id="album-count" class="pets-note"></span>
+      <button id="album-close" class="mini-btn" type="button">Close</button>
+    </div>
+    <p id="album-empty" class="pets-note">No photos yet. When your pets do something funny together, a picture of it appears here.</p>
+    <div id="album-grid" class="album-grid"></div>
+  </dialog>
 
   <script type="module" src="newtab.js"></script>
 </body>

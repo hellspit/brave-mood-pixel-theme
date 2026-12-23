@@ -1488,3 +1488,110 @@ body.pixel-cursor #pixel-canvas.over-pet {
 .pet-friend.level-2 .pet-friend-level {
   color: #ff7f9c;
 }
+
+/* ---------- Wardrobe and photo album ---------- */
+.wardrobe {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.wardrobe[hidden] {
+  display: none;
+}
+
+.wardrobe-pets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.album {
+  width: min(1040px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  margin: auto;
+  padding: 16px;
+  border: 2px solid var(--accent);
+  background: #0f1226;
+  color: var(--ui-text);
+  font-family: inherit;
+}
+
+.album::backdrop {
+  background: rgba(5, 6, 16, 0.6);
+}
+
+.album-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.album-head h2 {
+  font-size: 14px;
+}
+
+.album-head .mini-btn {
+  margin-left: auto;
+}
+
+.album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.photo {
+  margin: 0;
+  padding: 8px 8px 10px;
+  background: #f7f1e3;
+  color: #2b2438;
+}
+
+.photo.kept {
+  outline: 3px solid var(--accent);
+}
+
+.photo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+
+.photo figcaption {
+  margin: 8px 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.photo-who {
+  display: block;
+  color: #6a6078;
+}
+
+.photo-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.photo-actions button {
+  flex: 1;
+  padding: 5px 2px;
+  border: 1px solid #b9ad97;
+  background: #ffffff;
+  color: #2b2438;
+  font-family: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.photo-actions button:hover,
+.photo-actions button:focus-visible,
+.photo-actions button[aria-pressed='true'] {
+  background: #2b2438;
+  color: #ffffff;
+  outline: none;
+}

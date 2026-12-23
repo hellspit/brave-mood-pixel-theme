@@ -15,7 +15,7 @@ const ROUND = 6; // shows in a row, then they are tired for a while
 const BREAK = 240; // seconds
 
 // Sitting height in pet pixels: where the next one sits down in a tower. Heaviest first
-const TOWER = { panda: 32, robot: 31, dino: 23, sloth: 26, octopus: 24, slime: 17, turtle: 15, dog: 28, raccoon: 27, fox: 25, cat: 27, penguin: 26, mole: 18, chameleon: 18, spider: 17, bunny: 19, duck: 22, frog: 14 };
+const TOWER = { panda: 32, robot: 31, dino: 23, sloth: 26, octopus: 24, slime: 17, turtle: 15, dog: 28, raccoon: 27, fox: 25, cat: 27, penguin: 26, mole: 18, chameleon: 18, spider: 17, crow: 21, woodpecker: 20, pigeon: 21, bunny: 19, duck: 22, frog: 14 };
 const SITS = new Set(['panda', 'dog', 'fox', 'cat', 'raccoon', 'sloth']);
 
 class Show extends Prank {
@@ -382,7 +382,10 @@ export class Secrets {
     this.rest = 0;
     this.waited = 0;
     this.surprise = 0;
-    if (this.show && !this.show.caught) this.show.catch();
+    if (this.show && !this.show.caught) {
+      this.show.snap('Caught in the act');
+      this.show.catch();
+    }
   }
 
   // The tab was hidden for a while, and nothing moves in a hidden tab. So pick a show now; the

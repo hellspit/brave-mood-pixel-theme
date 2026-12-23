@@ -144,6 +144,7 @@ export class ClockPrank extends Prank {
     digit.vx = (landing - digit.x) / Math.max(0.5, Math.sqrt((2 * digit.z) / GRAVITY));
     digit.falling = true;
     this.remark(star, star.kind === 'cat' ? 'hehe' : 'oops!', 1);
+    this.snap('Who pushed that digit?');
     yield [this.innocent(star), this.rescue(digit)];
     yield 0.6;
   }
