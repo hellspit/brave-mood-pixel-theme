@@ -748,8 +748,9 @@ function octopus(b, p) {
 }
 
 // ---------- Spider: round, fuzzy and harmless ----------
+// A superhero suit: red mask with a web pattern, blue back with a little spider on it, red boots
 function spider(b, p) {
-  const C = { body: '#6b5bb8', dark: '#4a3d8f', light: '#a99bf0', leg: '#54469e' };
+  const C = { body: '#e0343c', web: '#8f1a2a', back: '#2f66dd', light: '#7fb0ff', leg: '#2f66dd', dark: '#1f479f', mark: '#10131f' };
   const asleep = p.act === 'sleep';
   const hang = p.act === 'thread';
   const moving = MOVING.has(p.act);
@@ -760,26 +761,32 @@ function spider(b, p) {
       const swing = moving ? Math.sin(phase) * 2.6 : 0;
       const lift = moving ? Math.max(0, Math.cos(phase)) * 2.6 : p.act === 'happy' || p.air ? 3 + Math.sin(p.t * 16 + i) * 2 : 0;
       const reach = 9 + i * 3.4;
-      if (hang) b.line([side * 5, y, side * (9 + i), y - 7 + i * 4, side * (5 + i), y - 9 + i * 6 + Math.sin(p.t * 7 + i)], 1.7, i % 2 ? C.dark : C.leg);
-      else b.line([side * 4, y + 1, side * reach, y - 8 + i * 1.6, side * reach + swing, -1 - lift], 1.8, i % 2 ? C.dark : C.leg);
+      const fx = hang ? side * (5 + i) : side * reach + swing;
+      const fy = hang ? y - 9 + i * 6 + Math.sin(p.t * 7 + i) : -1 - lift;
+      if (hang) b.line([side * 5, y, side * (9 + i), y - 7 + i * 4, fx, fy], 1.7, i % 2 ? C.dark : C.leg);
+      else b.line([side * 4, y + 1, side * reach, y - 8 + i * 1.6, fx, fy], 1.8, i % 2 ? C.dark : C.leg);
+      b.dot(fx - 1, fy - 1, 2, 2, C.body);
     }
   }
-  b.el(-4, y - 3, 7.4, 6.8, C.dark);
-  b.el(-5.6, y - 5.4, 2.4, 1.6, C.light);
+  b.el(-5.4, y - 3.4, 7.8, 7, C.back);
+  b.el(-6, y - 8.4, 2.4, 0.9, C.light);
+  const my = Math.round(y);
+  const mark = (x, top, w, h) => b.poly([x, my + top, x + w, my + top, x + w, my + top + h, x, my + top + h], C.mark); // turns with the body
+  mark(-10, -5, 1, 4);
+  mark(-9, -4, 3, 2);
+  mark(-8, -6, 1, 5);
+  mark(-6, -5, 1, 4);
   b.el(2.4, y + (p.nod || 0) * 0.5, 7.2, 6.4, C.body);
   const ey = Math.round(y + (p.nod || 0) * 0.5);
-  if (p.eye === 'open') {
-    b.el(1, ey - 0.4, 2.4, 2.8, '#ffffff');
-    b.el(6.2, ey - 0.4, 2.2, 2.8, '#ffffff');
-    b.dot(1, ey - 1, 2, 2, INK);
-    b.dot(6, ey - 1, 2, 2, INK);
-  } else {
-    eye(b, 1, ey, p, '#ffffff');
-    eye(b, 6, ey, p, '#ffffff');
+  b.line([3.4, ey - 6, 3.4, ey + 6], 0.9, C.web);
+  b.line([-3.4, ey + 2.6, 3.4, ey + 4.4, 8.6, ey + 2.6], 0.9, C.web);
+  // The eyes of the mask: big when open, a squint when happy, a slit when closed
+  const h = p.eye === 'open' ? 3.2 : p.eye === 'happy' ? 1.9 : 0.8;
+  const lens = (x, side, grow, color) => b.poly([x - side * (1.6 + grow), ey + 0.6, x + side * (2 + grow), ey - h - grow, x + side * (2.2 + grow), ey + h * 0.4 + grow, x, ey + h * 0.6 + 0.6 + grow], color);
+  for (const [x, side] of [[0.2, -1], [6.4, 1]]) {
+    lens(x, side, 1.1, C.mark);
+    lens(x, side, 0, '#ffffff');
   }
-  b.dot(-1, ey - 5, 1, 1, C.light);
-  b.dot(4, ey - 5, 1, 1, C.light);
-  b.dot(3, ey + 3, 2, 1, '#ffb3d1');
 }
 
 // ---------- Mole: miner's helmet, enormous paws ----------
