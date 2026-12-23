@@ -14,6 +14,7 @@ import { PETS, PetLayer, drawPetIcon } from './src/pets.js';
 import { Friendships, LEVELS } from './src/petFriends.js';
 import { STYLES } from './src/petDances.js';
 import { COSTUMES } from './src/petCostumes.js';
+import { battleStarted, claimBattle, lastMatch } from './src/battleClock.js';
 import { Album, ROOM, takePicture } from './src/petAlbum.js';
 
 const canvas = document.getElementById('pixel-canvas');
@@ -450,6 +451,7 @@ const petLayer = new PetLayer(document.getElementById('pets-canvas'), () => {
     ...danceScene(),
     play: !!currentSettings && currentSettings.petPlay,
     secrets: !!currentSettings && currentSettings.petSecrets,
+    occupied: pageOccupied(),
     water: !!currentSettings && !!getActiveTheme().water,
     tint: currentSettings ? getActiveTheme().palette.ground[1] : null,
     paused: !!currentSettings && Number(currentSettings.speed) === 0,
@@ -483,6 +485,35 @@ function renderPetDance() {
   petDanceInfo.textContent = text;
 }
 
+// ---------- Pet battle ----------
+const btnBattle = document.getElementById('btn-battle');
+let battlesOn = false;
+const BATTLE_CHECK = 10; // seconds between looks at the clock
+let battleCheck = 20; // seconds until the first look: nobody wants a battle right in the face
+
+// Typing, reading the album or busy with a menu: not the time for a surprise
+function pageOccupied() {
+  const { classList } = document.body;
+  return !!document.activeElement?.matches('input, textarea, select') || document.getElementById('album').open || classList.contains('sidebar-open') || classList.contains('left-sidebar-open');
+}
+
+const canBattle = () => !!currentSettings && currentSettings.pets && (currentSettings.petList || []).length >= 2 && Number(currentSettings.speed) !== 0;
+
+// Called once a second
+function battleTimer() {
+  if (!canBattle() || !currentSettings.petBattles || document.hidden || pageOccupied() || petLayer.battle || petLayer.planned) return;
+  if (--battleCheck > 0) return;
+  battleCheck = BATTLE_CHECK;
+  claimBattle().then(async (due) => {
+    if (due) petLayer.planBattle(await lastMatch());
+  });
+}
+
+petLayer.onBattle = (battle) => battleStarted(battle.match);
+
+btnBattle.addEventListener('click', async () => {
+  if (petLayer.startBattle({ last: await lastMatch() })) setSidebarOpen(false);
+});
 // ---------- Photo album ----------
 const album = new Album();
 const albumDialog = document.getElementById('album');
@@ -722,6 +753,11 @@ function applyPetSettings(s) {
     b.disabled = !s.pets;
   });
   btnPetShow.disabled = !s.pets || !list.length;
+  btnBattle.disabled = !canBattle();
+  document.getElementById('battle-note').textContent = list.length < 2 ? 'Needs at least two pets.' : 'Two random teams, every 30 minutes. Show me: a battle now. Esc stops it.';
+  if (!s.petBattles) petLayer.planned = null;
+  if (battlesOn && !s.petBattles) petLayer.stopBattle(); // just switched off
+  battlesOn = s.petBattles;
   petSizeGroup.querySelectorAll('button').forEach((b) => {
     b.classList.toggle('active', b.dataset.petSize === (s.petSize || 's'));
     b.disabled = !s.pets;
@@ -1697,6 +1733,7 @@ document.addEventListener('keydown', (e) => {
   const plain = !typing && !e.ctrlKey && !e.altKey && !e.metaKey;
   if (albumDialog.open) return; // it closes itself on Escape, and no other keys work through it
   if (e.key === 'Escape') {
+    if (petLayer.battle && !document.body.classList.contains('sidebar-open') && !document.body.classList.contains('left-sidebar-open')) petLayer.stopBattle();
     if (document.body.classList.contains('sidebar-open')) setSidebarOpen(false);
     if (document.body.classList.contains('left-sidebar-open')) setLeftSidebarOpen(false);
   } else if (plain && (e.key === 's' || e.key === 'S')) {
@@ -2095,6 +2132,7 @@ setInterval(() => {
   if (!currentSettings) return;
   renderClock();
   updateSongTime();
+  battleTimer();
   if (rotationDue(currentSettings)) rotateNow();
   const now = new Date();
   if (now.getMinutes() === lastMinute) return;

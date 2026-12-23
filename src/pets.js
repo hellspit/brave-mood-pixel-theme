@@ -7,6 +7,9 @@ import { Matchmaker } from './petMeetings.js';
 import { Friendships } from './petFriends.js';
 import { Playground } from './petPlayground.js';
 import { GAMES } from './petGames.js';
+import { Battle } from './petBattle.js';
+import { FX } from './battleFx.js';
+import { drawTeams } from './battleRules.js';
 import { Secrets, AWAY_AFTER } from './petSecrets.js';
 import { costume } from './petCostumes.js';
 import { STYLES, danceMove } from './petDances.js';
@@ -1234,6 +1237,10 @@ const ITEMS = {
   button: { rows: ['.rrr.', 'rwrwr', 'rrrrr', 'rwrwr', '.rrr.'], colors: { r: '#e8606e', w: '#7a2836' } },
   shell: { rows: ['..p..', '.pwp.', 'pwpwp', 'pwpwp', '.ppp.'], colors: { p: '#ffb3c1', w: '#fff0ea' } },
   key: { rows: ['.yy....', 'y..yyyy', 'y..y.y.', '.yy....'], colors: { y: '#ffd166' } },
+  carrot: { rows: ['..g.g..', '...g...', '..ooo..', '..odo..', '..ooo..', '..doo..', '...o...', '...o...'], colors: { g: '#7cc24a', o: '#ff9a3c', d: '#e07a20' } },
+  can: { rows: ['...ss...', 'ssssssss', '.dsdsds.', '.dsdsds.', '.dsdsds.', '.dsdsds.', '.ssssss.'], colors: { s: '#aab4c4', d: '#76808f' } },
+  bubble: { rows: ['..bbbb..', '.b....b.', 'b.ww...b', 'b.w....b', 'b......b', 'b......b', '.b....b.', '..bbbb..'], colors: { b: '#9fdcf7', w: '#ffffff' } },
+  dirt: { rows: ['.dd..', 'dddd.', 'dbddd', '.dddd'], colors: { d: '#7d583d', b: '#94694a' } },
   crumbs: { rows: ['..c...c..', 'c..cc..c.', '.cc..cc.c'], colors: { c: '#e9c98f' } },
   chest: { rows: ['.bbbbbbbbb.', 'bbbbbbbbbbb', 'gggggyggggg', 'bbbbbybbbbb', 'bbbbbbbbbbb', 'bbbbbbbbbbb'], colors: { b: '#8a5a35', g: '#ffd166', y: '#fff3b0' } },
   cake: { rows: ['.....y.....', '.....r.....', '..wwwwwww..', '..wpwwpww..', '..ccccccc..', '.wwwwwwwww.', '.pwwpwwpww.', '.ccccccccc.', 'sssssssssss'], colors: { y: '#ffe066', r: '#e23b4e', w: '#fff6f0', p: '#ff9ecb', c: '#d99a5b', s: '#cfd6e4' } }
@@ -1264,6 +1271,9 @@ export class PetLayer {
     this.lastMove = -1e9;
     this.onMoment = null; // called with { label, kinds, box } right after a moment worth a photo was drawn
     this.shot = null;
+    this.battle = null; // see petBattle.js
+    this.planned = null; // a battle that starts as soon as everybody has time: { last }
+    this.onBattle = null; // called with the battle when one starts
     this.player = 'unknown';
     this.song = null; // last song we know of
     this.danceLeft = 0;
@@ -1327,7 +1337,7 @@ export class PetLayer {
       }
     };
     this.matchmaker = new Matchmaker(this.world);
-    this.playground = new Playground(this.world, page, (p) => this.matchmaker.free(p), () => this.secrets.soon, GAMES);
+    this.playground = new Playground(this.world, page, (p) => this.matchmaker.free(p), () => this.secrets.soon || !!this.planned, GAMES);
     this.secrets = new Secrets(this.world, page, (p) => this.playground.able(p), () => !!this.playground.scene || !!this.matchmaker.party);
     this.resize();
   }
@@ -1385,6 +1395,7 @@ export class PetLayer {
       this.matchmaker.clear();
       this.playground.stop();
       this.secrets.stop();
+      this.stopBattle();
       this.particles = [];
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
@@ -1407,7 +1418,7 @@ export class PetLayer {
   // Visible again after this many seconds. After a short while that proves nothing: another window may
   // just have covered this one. So it is not a sign of the user, and the time counts as quiet time
   welcomeBack(seconds) {
-    if (!this.on || this.paused) return;
+    if (!this.on || this.paused || this.battle) return;
     if (seconds < AWAY_AFTER) {
       this.secrets.quiet += seconds;
       return;
@@ -1426,15 +1437,57 @@ export class PetLayer {
   // Start a show at once. Returns false when there is nobody to perform
   showMe() {
     if (!this.on || this.paused) return false;
+    this.stopBattle();
+    this.dropEverything();
+    return this.secrets.demo(this.pets);
+  }
+
+  dropEverything() {
     this.matchmaker.clear();
     this.playground.stop();
     this.secrets.stop();
     this.pets.forEach((p) => {
       if (p.air) return;
-      p.wait(1); // drop everything
+      p.wait(1);
       if (!p.flies && p.z > 0) p.air = true;
     });
-    return this.secrets.demo(this.pets);
+  }
+
+  // ---------- Battles ----------
+  // A battle right now. last: the match before, which won't come straight back
+  startBattle({ last = null, teams = null } = {}) {
+    if (!this.on || this.paused || this.pets.length < 2) return false;
+    this.stopBattle();
+    this.dropEverything();
+    this.battle = new Battle(this.pets, this.world, teams || drawTeams(this.pets.map((p) => p.kind), last));
+    if (this.onBattle) this.onBattle(this.battle);
+    return true;
+  }
+
+  // A battle as soon as nothing else is going on
+  planBattle(last = null) {
+    if (this.on && !this.battle) this.planned = { last };
+  }
+
+  stopBattle() {
+    this.planned = null;
+    if (!this.battle) return;
+    this.battle.end();
+    this.battle = null;
+  }
+
+  updateBattle(dt) {
+    const b = this.battle;
+    const gone = b.members.filter((p) => !this.pets.includes(p)); // switched off in Settings
+    if (gone.some((p) => b.fighterOf.has(p))) {
+      this.stopBattle();
+      return;
+    }
+    gone.forEach((p) => b.leave(p));
+    this.pets.forEach((p) => {
+      if (p.meeting !== b) b.join(p); // new here: come and watch
+    });
+    if (!b.step(dt)) this.stopBattle();
   }
 
   // The pet under a screen point, front-most first
@@ -1453,7 +1506,8 @@ export class PetLayer {
   click(x, y) {
     const pet = this.petAt(x, y);
     if (pet) {
-      pet.cuddle(this.world);
+      if (this.battle) this.battle.hearts(pet, 3); // just a pat: they are busy
+      else pet.cuddle(this.world);
       return true;
     }
     return false;
@@ -1461,7 +1515,7 @@ export class PetLayer {
 
   // Click anywhere else = the dog comes running
   call(x) {
-    if (!this.on) return;
+    if (!this.on || this.battle) return;
     const dog = this.pets.find((p) => p.kind === 'dog');
     if (!dog || dog.air) return;
     this.matchmaker.interrupt(dog);
@@ -1490,6 +1544,7 @@ export class PetLayer {
     this.water = !!s.water;
     if (s.tint) w.tint = s.tint;
     this.paused = !!s.paused;
+    this.occupied = !!s.occupied; // the user is typing or reading something: no surprises now
     this.liftTo = s.lift || 0;
     this.playground.on = !!s.play;
     this.secrets.on = !!s.secrets;
@@ -1576,10 +1631,20 @@ export class PetLayer {
       w.beat += (dt * STYLES[w.style].bpm) / 60;
       if (this.player === 'unknown' && (this.danceLeft -= dt) <= 0) this.stopDancing();
     }
-    this.matchmaker.hold = this.secrets.soon;
-    this.matchmaker.update(dt, this.pets);
-    this.playground.update(dt, this.pets);
-    this.secrets.update(dt, this.pets);
+    if (this.battle) this.updateBattle(dt);
+    else {
+      this.matchmaker.hold = this.secrets.soon || !!this.planned;
+      this.secrets.hold = !!this.planned;
+      this.matchmaker.update(dt, this.pets);
+      this.playground.update(dt, this.pets);
+      this.secrets.update(dt, this.pets);
+      const quiet = !this.matchmaker.active.length && !this.matchmaker.party && !this.playground.scene && !this.secrets.show;
+      if (this.planned && quiet && !this.occupied) {
+        const { last } = this.planned;
+        this.planned = null;
+        this.startBattle({ last });
+      }
+    }
     this.pets.forEach((p) => {
       p.step(dt, w);
       p.lane += (p.laneTo - p.lane) * Math.min(1, dt * 3);
@@ -1657,7 +1722,7 @@ export class PetLayer {
         ctx.clip();
         ctx.translate(0, Math.round(sink * 34 * this.world.size) * unit);
       }
-      ctx.scale(p.face, 1);
+      ctx.scale(p.face * (p.grow || 1), p.grow || 1);
       ctx.drawImage(img, -p.sprite.ox * unit, -p.sprite.oy * unit, img.width * unit, img.height * unit);
       ctx.restore();
     };
@@ -1718,6 +1783,63 @@ export class PetLayer {
     });
   }
 
+  // What battleFx.js draws with: screen px, heights above the floor, everything on a coarse grid
+  brush(lane) {
+    const { ctx, dpr } = this;
+    const { W, H, size } = this.world;
+    const floor = H - 10 - this.lift - lane;
+    const grid = 3;
+    const snap = (v) => Math.round(v / grid) * grid * dpr;
+    const px = (x, z, w, h, color, down = false) => {
+      ctx.fillStyle = color;
+      const wide = Math.max(grid, Math.round(w / grid) * grid) * dpr;
+      const high = Math.max(grid, Math.round(h / grid) * grid) * dpr;
+      ctx.fillRect(snap(x), snap(floor - z) - (down ? high : high / 2), wide, high); // down: stands on z
+    };
+    return {
+      W,
+      s: size,
+      top: floor,
+      px,
+      alpha: (a) => {
+        ctx.globalAlpha = clamp(a, 0, 1);
+      },
+      fill: (color) => {
+        ctx.fillStyle = color;
+        ctx.fillRect(-60, -60, this.canvas.width + 120, this.canvas.height + 120);
+      },
+      line: (x1, z1, x2, z2, thick, color) => {
+        const step = Math.max(grid, thick * 0.6);
+        const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, z2 - z1) / step));
+        for (let i = 0; i <= n; i++) px(x1 + ((x2 - x1) * i) / n - thick / 2, z1 + ((z2 - z1) * i) / n, thick, thick, color);
+      },
+      disc: (x, z, r, color) => {
+        const row = Math.max(grid, Math.round(r / 12 / grid) * grid);
+        for (let y = -r; y < r; y += row) {
+          const half = Math.sqrt(Math.max(0, r * r - (y + row / 2) ** 2));
+          if (half > 1) px(x - half, z + y, half * 2, row, color, true);
+        }
+      },
+      circle: (x, z, r, thick, color, flat = 1) => {
+        const n = Math.max(12, Math.ceil((r * Math.PI * 2) / thick / 1.2));
+        for (let i = 0; i < n; i++) px(x + Math.cos((i / n) * Math.PI * 2) * r - thick / 2, z + Math.sin((i / n) * Math.PI * 2) * r * flat, thick, thick, color);
+      },
+      text: (text, x, z, scale, color) => {
+        const s = this.textSprite(text, color);
+        const k = scale * dpr * Math.min(1, W / 1300);
+        ctx.drawImage(s, Math.round(x * dpr - (s.width * k) / 2), Math.round((floor - z) * dpr - (s.height * k) / 2), Math.round(s.width * k), Math.round(s.height * k));
+      },
+      item: (name, x, z, scale, angle) => {
+        ctx.save();
+        ctx.translate(x * dpr, (floor - z) * dpr);
+        ctx.rotate(angle);
+        ctx.scale((scale * size) / 2, (scale * size) / 2);
+        this.drawItem(name, 0, (ITEMS[name].rows.length / 2) * this.unit);
+        ctx.restore();
+      }
+    };
+  }
+
   // Hangs in a top corner of the screen
   drawWeb(o, x) {
     const s = 160 * this.world.size * this.dpr * o.grow;
@@ -1751,6 +1873,12 @@ export class PetLayer {
     const x = o.x * dpr;
     const y = (this.world.H - 10 - this.lift - o.lane - o.z) * dpr;
     const k = o.life / o.max;
+    if (o.type === 'fx') {
+      ctx.globalAlpha = 1;
+      FX[o.fx](this.brush(o.lane), o, Math.min(1, k));
+      ctx.globalAlpha = 1;
+      return;
+    }
     ctx.globalAlpha = k > 0.6 ? Math.max(0, 1 - k) / 0.4 : 1;
     if (o.type === 'text') {
       const s = this.textSprite(o.text, o.color);
@@ -1816,10 +1944,52 @@ export class PetLayer {
     const { ctx } = this;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.imageSmoothingEnabled = false;
+    ctx.save();
+    const shake = (this.battle?.shake || 0) * 9 * this.dpr;
+    if (shake) ctx.translate(Math.round(rand(-shake, shake)), Math.round(rand(-shake, shake)));
+    this.particles.forEach((o) => {
+      if (o.back) this.drawParticle(o);
+    });
     const order = [...this.pets].sort((a, b) => b.lane - a.lane); // far lanes first
     order.forEach((p) => this.drawShadow(p));
     order.forEach((p) => this.drawPet(p));
-    this.particles.forEach((o) => this.drawParticle(o));
+    this.particles.forEach((o) => {
+      if (!o.back) this.drawParticle(o);
+    });
+    if (this.battle) this.drawMarks();
+    ctx.restore();
+  }
+
+  // Battle: how much energy everybody has left, an arrow over the pet whose turn it is, stars around the dizzy ones
+  drawMarks() {
+    const { unit, dpr, battle } = this;
+    const s = this.world.size;
+    if (!battle.over) {
+      battle.petOf.forEach((d, f) => {
+        const share = battle.shown.get(f) / f.max;
+        const wide = Math.round(26 * s);
+        const x = this.screenX(d) * dpr - (wide / 2) * unit;
+        const y = this.feetY(d) * dpr - 50 * s * unit;
+        this.block(x - unit, y - unit, wide + 2, 5, '#1d1522');
+        this.block(x, y, wide, 3, '#4a4152');
+        if (share > 0) this.block(x, y, Math.max(1, Math.round(wide * share)), 3, share > 0.5 ? '#7be36b' : share > 0.25 ? '#ffd166' : '#ff6b6b');
+      });
+    }
+    const p = battle.turn;
+    if (p && !battle.busy.has(p) && !battle.dizzy.has(p)) {
+      const x = this.screenX(p) * dpr;
+      const y = this.feetY(p) * dpr - (56 * s + 3 + Math.sin(p.clock * 6) * 1.5) * unit;
+      for (let i = 0; i < 4; i++) this.block(x - (4 - i) * unit, y + i * unit, (4 - i) * 2, 1, '#ffd166');
+    }
+    battle.dizzy.forEach((d) => {
+      for (let i = 0; i < 3; i++) {
+        const a = d.clock * 3 + (i * Math.PI * 2) / 3;
+        const x = this.screenX(d) * dpr + Math.cos(a) * 13 * s * unit;
+        const y = this.feetY(d) * dpr - (38 * s + Math.sin(a) * 3) * unit;
+        this.block(x - unit, y, 3, 1, '#ffe066');
+        this.block(x, y - unit, 1, 3, '#ffe066');
+      }
+    });
   }
 }
 

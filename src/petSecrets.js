@@ -359,6 +359,7 @@ export class Secrets {
     this.able = able; // may this pet join in?
     this.busy = busy; // is something else going on at the clock?
     this.on = false;
+    this.hold = false; // true: start nothing new, a battle is coming up
     this.show = null;
     this.last = null;
     this.quiet = 0; // seconds since the last sign of the user
@@ -419,7 +420,7 @@ export class Secrets {
       return;
     }
     this.rest -= dt;
-    if (!this.on || this.quiet < AWAY_AFTER || this.rest > 0) return;
+    if (!this.on || this.hold || this.quiet < AWAY_AFTER || this.rest > 0) return;
     this.waited += dt;
     const most = pets.filter(this.able).length >= Math.max(1, pets.length * 0.7);
     if (this.busy() || (!most && this.waited < PATIENCE)) return;
