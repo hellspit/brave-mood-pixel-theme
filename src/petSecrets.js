@@ -15,8 +15,8 @@ const ROUND = 6; // shows in a row, then they are tired for a while
 const BREAK = 240; // seconds
 
 // Sitting height in pet pixels: where the next one sits down in a tower. Heaviest first
-const TOWER = { panda: 32, dino: 23, turtle: 15, dog: 28, fox: 25, cat: 27, penguin: 26, bunny: 19, duck: 22, frog: 14 };
-const SITS = new Set(['panda', 'dog', 'fox', 'cat']);
+const TOWER = { panda: 32, robot: 31, dino: 23, sloth: 26, octopus: 24, slime: 17, turtle: 15, dog: 28, raccoon: 27, fox: 25, cat: 27, penguin: 26, mole: 18, chameleon: 18, spider: 17, bunny: 19, duck: 22, frog: 14 };
+const SITS = new Set(['panda', 'dog', 'fox', 'cat', 'raccoon', 'sloth']);
 
 class Show extends Prank {
   constructor(cast, w, page) {

@@ -75,13 +75,47 @@ const SIGNATURE = {
   },
 
   // Swirls round, fading out and in again
-  ghost: (b, a) => ({ act: 'idle', go: sin((PI * b) / 2) * 18 * a, rise: (1 - cos((PI * b) / 2)) * 9 * a, lean: sin((PI * b) / 2) * 0.24 * a, alpha: 0.6 + 0.3 * cos((PI * b) / 4) })
+  ghost: (b, a) => ({ act: 'idle', go: sin((PI * b) / 2) * 18 * a, rise: (1 - cos((PI * b) / 2)) * 9 * a, lean: sin((PI * b) / 2) * 0.24 * a, alpha: 0.6 + 0.3 * cos((PI * b) / 4) }),
+
+  // A one-pet band: drums and maracas at the same time
+  octopus: (b, a) => ({ act: 'idle', band: b * 2 + 0.01, rise: bounce(b) * 4 * a, lean: swing(b) * 0.09 * a }),
+
+  // Tiptoes to one side, looks around innocently, tiptoes back
+  raccoon: (b, a) => {
+    const c = b % 8;
+    const there = c < 4 ? glide(c / 3) : 1 - glide((c - 4) / 3);
+    const go = (there - 0.5) * 44 * a;
+    return c % 4 < 3 ? { act: 'stalk', gait: b * PI, go, face: c < 4 ? 1 : -1 } : { act: 'sit', go, face: floor(b * 2) % 2 ? -1 : 1 };
+  },
+
+  // The same dance as everybody else, four times slower
+  sloth: (b, a) => ({ act: 'idle', lean: sin((PI * b) / 4) * 0.16 * a, dx: sin((PI * b) / 4) * 5 * a, nod: bounce(b / 4) * 3 * a }),
+
+  // Tap dance: with eight legs that is a lot of tapping
+  spider: (b, a) => ({ act: 'walk', gait: b * PI * 2, go: -cos((PI * b) / 2) * 16 * a, rise: bounce(b * 2) * 5 * a }),
+
+  // In and out of its hole
+  mole: (b, a) => ({ act: 'happy', sink: b % 4 < 2 ? 0 : bounce(b) * 0.8, rise: b % 4 < 2 ? bounce(b) * 7 * a : 0, face: floor(b / 2) % 2 ? -1 : 1 }),
+
+  // The robot, of course: everything in steps
+  robot: (b, a) => {
+    const i = floor(b * 2) % 4;
+    return { act: 'idle', arm: [-1, 0, 1, 0][i], lean: [-0.12, 0, 0.12, 0][floor(b) % 4] * a, dx: [-3, 0, 3, 0][floor(b) % 4] * a, nod: (i % 2) * 2 * a, eye: 'open' };
+  },
+
+  // A new colour on every beat
+  chameleon: (b, a) => ({ act: 'idle', color: DISCO[floor(b) % DISCO.length], lean: swing(b) * 0.09 * a, rise: bounce(b) * 5 * a, nod: bounce(b) * 2 * a }),
+
+  // Squash and stretch
+  slime: (b, a) => ({ act: 'idle', squash: cos(2 * PI * b) * 0.26 * a, rise: bounce(b) * 13 * a })
 };
+
+const DISCO = ['#ff6b8a', '#ffb02e', '#62c46c', '#4cc9f0', '#b07cf2'];
 
 // The step everyone does together in a dance party: to one side, hop, to the other side, hop
 const together = (b, a) => ({ act: 'idle', go: -cos((PI * b) / 2) * 13 * a, rise: bounce(b) * 9 * a, lean: swing(b / 2) * 0.06 * a, nod: bounce(b) * a });
 
-const RESTING = { cat: 'sit', dog: 'sit', fox: 'sit', panda: 'sit', turtle: 'look' };
+const RESTING = { cat: 'sit', dog: 'sit', fox: 'sit', panda: 'sit', turtle: 'look', raccoon: 'sit' };
 
 // routine: 'signature' (the pet's own move) or 'together' (the shared party step)
 export function danceMove(kind, beat, { style, energy }, routine = 'signature') {

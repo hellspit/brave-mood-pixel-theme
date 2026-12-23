@@ -52,6 +52,21 @@ export class Spotify {
     this.clientId = '';
     this.auth = null;
     this.refreshing = null;
+    this.onChange = null; // called when another tab connected or disconnected
+    if (hasIdentity() && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !changes[AUTH_KEY]) return;
+        const was = this.connected;
+        this.adopt(changes[AUTH_KEY].newValue);
+        if (this.connected !== was && this.onChange) this.onChange();
+      });
+    }
+  }
+
+  // Use the login that is in storage: every tab shares it
+  adopt(saved) {
+    this.auth = saved || null;
+    if (saved) this.clientId = saved.clientId;
   }
 
   get available() {
@@ -92,20 +107,30 @@ export class Spotify {
     if (error) throw new Error(`Spotify sign-in failed: ${error}`);
     if (result.searchParams.get('state') !== state) throw new Error('Spotify sign-in failed: state mismatch.');
     const code = result.searchParams.get('code');
-    await this.tokenRequest({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: redirectUri,
-      client_id: this.clientId,
-      code_verifier: verifier
-    });
+    await navigator.locks.request(AUTH_KEY, () =>
+      this.tokenRequest({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+        client_id: this.clientId,
+        code_verifier: verifier
+      })
+    );
   }
 
+  // Waits for a refresh in any tab to finish, so that can't bring the login back afterwards
   async disconnect() {
     this.auth = null;
-    if (hasIdentity()) await storageRemove(AUTH_KEY);
+    if (hasIdentity()) await navigator.locks.request(AUTH_KEY, () => this.forget());
   }
 
+  // Only call this while holding the lock
+  async forget() {
+    this.auth = null;
+    await storageRemove(AUTH_KEY);
+  }
+
+  // Only call this while holding the lock
   async tokenRequest(params) {
     const res = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
@@ -114,7 +139,7 @@ export class Spotify {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (json.error === 'invalid_grant') await this.disconnect(); // refresh token revoked or expired
+      if (json.error === 'invalid_grant') await this.forget(); // refresh token revoked or expired
       throw new Error(json.error_description || json.error || `Spotify token error ${res.status}`);
     }
     this.auth = {
@@ -130,17 +155,28 @@ export class Spotify {
     if (!this.connected) throw new Error('Not connected to Spotify.');
     if (Date.now() >= this.auth.expiresAt) {
       if (!this.refreshing) {
-        this.refreshing = this.tokenRequest({
-          grant_type: 'refresh_token',
-          refresh_token: this.auth.refreshToken,
-          client_id: this.clientId
-        }).finally(() => {
+        const old = this.auth.accessToken; // before waiting: another tab's news may replace it
+        this.refreshing = navigator.locks.request(AUTH_KEY, () => this.refresh(old)).finally(() => {
           this.refreshing = null;
         });
       }
       await this.refreshing;
+      if (!this.connected) throw new Error('Not connected to Spotify.'); // disconnected meanwhile
     }
     return this.auth.accessToken;
+  }
+
+  // Spotify may replace the refresh token each time it is used, so tabs refresh one at a time and
+  // always start from the stored login. Only call this while holding the lock
+  async refresh(old) {
+    this.adopt(await storageGet(AUTH_KEY));
+    if (!this.connected) throw new Error('Not connected to Spotify.');
+    if (this.auth.accessToken !== old && Date.now() < this.auth.expiresAt) return; // another tab just did it
+    await this.tokenRequest({
+      grant_type: 'refresh_token',
+      refresh_token: this.auth.refreshToken,
+      client_id: this.clientId
+    });
   }
 
   async api(method, path, body) {

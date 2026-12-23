@@ -1,6 +1,7 @@
 import { ANIMATIONS, DAYS, MOODS, getEffectiveDay, resolveTheme } from './src/themes.js';
 import { WORLD_ANIMATIONS, WORLD_CATEGORIES } from './src/worlds.js';
 import { PixelEngine } from './src/pixelEngine.js';
+import { renderButtons } from './src/buttonList.js';
 import { loadSettings, saveSettings } from './src/storage.js';
 
 const canvas = document.getElementById('popup-canvas');
@@ -108,38 +109,33 @@ function applyPopupTheme(theme, settings) {
   const inMoodMode = !theme.worldIndex;
   const effDay = getEffectiveDay(settings.dayOverride);
 
-  moodsEl.innerHTML = '';
-  MOODS.forEach((m) => {
+  const makeMood = (m) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'mood-btn';
-    if (inMoodMode && theme.id !== 50 && theme.mood === m.id && settings.specialId === null) {
-      btn.classList.add('active');
-    }
     btn.textContent = `${m.icon} ${m.name}`;
     btn.addEventListener('click', async () => {
       const next = await saveSettings({ mood: m.id, specialId: null, worldId: null });
       applyPopupTheme(resolveTheme(next), next);
     });
-    moodsEl.appendChild(btn);
-  });
+    return btn;
+  };
+  const byDay = inMoodMode && theme.id !== 50 && settings.specialId === null;
+  renderButtons(moodsEl, MOODS, makeMood, (m) => byDay && theme.mood === m.id);
 
   btnAuto.classList.toggle('active', inMoodMode && settings.dayOverride === 'auto' && settings.specialId === null);
-  daysEl.innerHTML = '';
-  DAYS.forEach((d) => {
+  const makeDay = (d) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'day-btn';
-    if (inMoodMode && theme.id !== 50 && effDay === d.id && settings.specialId === null) {
-      btn.classList.add('active');
-    }
     btn.textContent = d.short;
     btn.addEventListener('click', async () => {
       const next = await saveSettings({ dayOverride: d.id, specialId: null, worldId: null });
       applyPopupTheme(resolveTheme(next), next);
     });
-    daysEl.appendChild(btn);
-  });
+    return btn;
+  };
+  renderButtons(daysEl, DAYS, makeDay, (d) => byDay && effDay === d.id);
 
   btn50.classList.toggle('active', inMoodMode && theme.id === 50);
 
@@ -147,19 +143,18 @@ function applyPopupTheme(theme, settings) {
 }
 
 function renderWorldsPopup(activeTheme) {
-  worldCatsEl.innerHTML = '';
-  WORLD_CATEGORIES.forEach((cat) => {
+  const makeCat = (cat) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cat-btn';
-    if (cat.id === activeWorldCat) btn.classList.add('active');
     btn.textContent = cat.name;
     btn.addEventListener('click', () => {
       activeWorldCat = cat.id;
       renderWorldsPopup(resolveTheme(currentSettings));
     });
-    worldCatsEl.appendChild(btn);
-  });
+    return btn;
+  };
+  renderButtons(worldCatsEl, WORLD_CATEGORIES, makeCat, (cat) => cat.id === activeWorldCat);
 
   const q = worldQuery.trim().toLowerCase();
   const filtered = WORLD_ANIMATIONS.filter((w) => {
@@ -168,12 +163,10 @@ function renderWorldsPopup(activeTheme) {
     return catOk && qOk;
   });
 
-  worldsListEl.innerHTML = '';
-  filtered.forEach((w) => {
+  const makeWorld = (w) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'world-item';
-    if (activeTheme.worldIndex && activeTheme.worldIndex === w.worldIndex) btn.classList.add('active');
 
     const title = document.createElement('span');
     title.textContent = w.name;
@@ -187,8 +180,9 @@ function renderWorldsPopup(activeTheme) {
       const next = await saveSettings({ worldId: w.id });
       applyPopupTheme(resolveTheme(next), next);
     });
-    worldsListEl.appendChild(btn);
-  });
+    return btn;
+  };
+  renderButtons(worldsListEl, filtered, makeWorld, (w) => activeTheme.worldIndex === w.worldIndex);
 }
 
 tabMood.addEventListener('click', () => setTab('mood'));

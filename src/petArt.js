@@ -637,6 +637,303 @@ function ghost(b, p) {
   else if (p.eye !== 'closed') b.dot(3, -12, 2, 1, C.ink);
 }
 
+// ---------- Raccoon: masked, with a ringed tail ----------
+function raccoon(b, p) {
+  const C = { body: '#8f96a6', dark: '#3a3d4d', light: '#eef0f4', foot: '#3a3d4d' };
+  quad(b, p, {
+    L: 11, R: 6.6, leg: 5.4, legW: 3.2, headR: 8, col: C,
+    marks(b2, x, y, pose) {
+      if (pose === 'sit') b2.el(x + 4, y + 1, 3, 5.4, C.light, 0.2);
+      else b2.el(x + 2, y + 4.4, 7, 1.8, C.light);
+    },
+    tail(b2, x, y, p2, pose) {
+      const w = Math.sin(p2.t * 2.2) * 1.4;
+      const at = pose === 'sleep' ? (k) => [x + 2 + k * 14, -2.6] : pose === 'sit' ? (k) => [x - 3 - k * 10, y - k * 7 + w * k] : (k) => [x - k * 14, y - k * 6 + w * k];
+      for (let i = 0; i < 6; i++) {
+        const [tx, ty] = at(i / 5);
+        b2.el(tx, ty, 3, 3.4, i % 2 ? C.dark : C.body);
+      }
+    },
+    head(b2, x, y, p2) {
+      [-6, 6].forEach((d) => {
+        b2.el(x + d, y - 6, 2.9, 2.9, C.body);
+        b2.el(x + d, y - 5.6, 1.4, 1.4, C.dark);
+      });
+      b2.el(x, y, 8.6, 6.8, C.body);
+      b2.el(x + 1.4, y - 2.8, 6.4, 1.7, C.light);
+      b2.el(x + 2.4, y + 3.6, 5.4, 2.7, C.light);
+      b2.el(x - 2.6, y + 0.2, 3.6, 2.4, C.dark, -0.25);
+      b2.el(x + 5.4, y + 0.2, 3, 2.4, C.dark, 0.25);
+      eye(b2, x - 2, y, p2, '#ffffff', 2);
+      eye(b2, x + 5, y, p2, '#ffffff', 2);
+      b2.dot(x + 6, y + 2, 3, 2, INK);
+      if (p2.mouth) b2.dot(x + 4, y + 5, 3, 1, '#8c2f3f');
+    }
+  });
+}
+
+// ---------- Sloth: shaggy, long claws, always smiling ----------
+function sloth(b, p) {
+  const C = { body: '#a58362', dark: '#7a5b42', light: '#ecd9b8', foot: '#4d3a30' };
+  quad(b, p, {
+    L: 11.5, R: 7, leg: 6, legW: 4, headR: 7.6, col: C,
+    marks(b2, x, y) {
+      [-7, -3, 1, 5].forEach((d, i) => b2.line([x + d, y - 4 + (i % 2), x + d - 1.4, y + 1], 1.5, C.dark)); // shaggy
+      b2.el(x - 4, y - 5, 3, 1.3, '#8aa860'); // a little moss
+    },
+    tail() {},
+    head(b2, x, y, p2) {
+      b2.el(x, y, 8, 7, C.dark);
+      b2.el(x + 1.6, y + 0.6, 6.6, 5.6, C.light);
+      b2.line([x - 3.6, y + 1.8, x - 1.2, y - 0.4], 2.6, C.dark);
+      b2.line([x + 7.4, y + 1.8, x + 5.2, y - 0.4], 2.6, C.dark);
+      eye(b2, x - 1, y, p2, INK, 2);
+      eye(b2, x + 5, y, p2, INK, 2);
+      b2.dot(x + 2, y + 1, 2, 1, INK);
+      b2.dot(x + 1, y + 3, 1, 1, C.foot);
+      b2.dot(x + 2, y + 4, 2, 1, C.foot);
+      b2.dot(x + 4, y + 3, 1, 1, C.foot);
+    }
+  });
+}
+
+// ---------- Octopus ----------
+export const OCTOPUS = '#f2748c';
+function octopus(b, p) {
+  const body = p.color || OCTOPUS;
+  const dark = darker(body, 0.22);
+  const light = mixHex(body, '#ffffff', 0.4);
+  const asleep = p.act === 'sleep';
+  const moving = MOVING.has(p.act) || p.air;
+  const hug = p.act === 'hug';
+  const up = p.act === 'happy' || p.act === 'wave' || p.band;
+  const h = (asleep ? -10 : -17) + Math.sin(p.t * 2) * 0.5 + (p.nod || 0);
+  const eyes = () => {
+    eye(b, -2, h + 2, p);
+    eye(b, 4, h + 2, p);
+  };
+  if (p.only === 'eyes') return eyes();
+  const arm = (i) => {
+    const x = -11 + i * 4.4;
+    const wave = Math.sin(p.t * 3 + i * 1.4);
+    const c = i % 2 ? dark : body;
+    const outer = i === 0 || i === 5;
+    const side = i < 3 ? -1 : 1;
+    if (hug && (outer || i === 1 || i === 4)) b.line([side * 5, -9, side * 15, -15 + (outer ? 0 : 6), side * 24, -9 + (outer ? 0 : 5) + wave], 3.6, c);
+    else if (up && (outer || i === 1 || i === 4)) {
+      const k = Math.sin((p.band ? p.band * Math.PI : p.t * 6) + i) * 3;
+      const [tx, ty] = outer ? [side * 17, -17 + k] : [side * 14, -8 - k];
+      b.line([side * 5, -8, side * 14, -5, tx, ty], 3.2, c);
+      if (p.band && outer) {
+        b.line([tx, ty, tx + side, ty - 3], 1.4, '#7a4a2c'); // maracas
+        b.el(tx + side * 1.4, ty - 5, 2.6, 3, i ? '#ffd166' : '#4cc9f0');
+      } else if (p.band) b.line([tx, ty, tx + side * 4, ty - 5], 1.4, '#f4e3c1'); // drumsticks
+    } else {
+      const s = moving ? Math.sin(p.gait + i * 2.1) * 3 : wave;
+      const lift = moving ? Math.max(0, Math.cos(p.gait + i * 2.1)) * 2 : 0;
+      b.line([x * 0.5, -7, x, -5, x * 1.3 + s, -1.6 - lift], 3.4, c);
+    }
+  };
+  [1, 3, 5, 0, 2, 4].forEach(arm);
+  if (p.band) b.el(0, -3.4, 5, 3, '#e9c46a'); // a little drum
+  b.el(0, h + 6, 7.4, 5, body);
+  b.el(0, h, 9.4, 8.6, body);
+  b.el(-4, h - 4, 2.6, 1.8, light, -0.5);
+  b.el(-6.6, h + 1, 1.1, 1.1, dark);
+  b.el(1.5, h - 5.6, 1.2, 0.9, dark);
+  eyes();
+  b.el(-3.4, h + 5.4, 1.4, 0.9, light);
+  b.el(6.4, h + 5.4, 1.2, 0.9, light);
+  b.dot(1, h + 5, p.mouth ? 2 : 1, p.mouth ? 2 : 1, dark);
+}
+
+// ---------- Spider: round, fuzzy and harmless ----------
+function spider(b, p) {
+  const C = { body: '#6b5bb8', dark: '#4a3d8f', light: '#a99bf0', leg: '#54469e' };
+  const asleep = p.act === 'sleep';
+  const hang = p.act === 'thread';
+  const moving = MOVING.has(p.act);
+  const y = asleep ? -7 : hang ? -13 + Math.sin(p.t * 3) : -11 - Math.abs(Math.sin(p.gait * 2)) * (moving ? 1 : 0) + Math.sin(p.t * 2.2) * 0.4;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const phase = p.gait * 1.6 + i * 1.7 + (side > 0 ? 1.2 : 0);
+      const swing = moving ? Math.sin(phase) * 2.6 : 0;
+      const lift = moving ? Math.max(0, Math.cos(phase)) * 2.6 : p.act === 'happy' || p.air ? 3 + Math.sin(p.t * 16 + i) * 2 : 0;
+      const reach = 9 + i * 3.4;
+      if (hang) b.line([side * 5, y, side * (9 + i), y - 7 + i * 4, side * (5 + i), y - 9 + i * 6 + Math.sin(p.t * 7 + i)], 1.7, i % 2 ? C.dark : C.leg);
+      else b.line([side * 4, y + 1, side * reach, y - 8 + i * 1.6, side * reach + swing, -1 - lift], 1.8, i % 2 ? C.dark : C.leg);
+    }
+  }
+  b.el(-4, y - 3, 7.4, 6.8, C.dark);
+  b.el(-5.6, y - 5.4, 2.4, 1.6, C.light);
+  b.el(2.4, y + (p.nod || 0) * 0.5, 7.2, 6.4, C.body);
+  const ey = Math.round(y + (p.nod || 0) * 0.5);
+  if (p.eye === 'open') {
+    b.el(1, ey - 0.4, 2.4, 2.8, '#ffffff');
+    b.el(6.2, ey - 0.4, 2.2, 2.8, '#ffffff');
+    b.dot(1, ey - 1, 2, 2, INK);
+    b.dot(6, ey - 1, 2, 2, INK);
+  } else {
+    eye(b, 1, ey, p, '#ffffff');
+    eye(b, 6, ey, p, '#ffffff');
+  }
+  b.dot(-1, ey - 5, 1, 1, C.light);
+  b.dot(4, ey - 5, 1, 1, C.light);
+  b.dot(3, ey + 3, 2, 1, '#ffb3d1');
+}
+
+// ---------- Mole: miner's helmet, enormous paws ----------
+function mole(b, p) {
+  const C = { body: '#5d5468', dark: '#443c4f', light: '#8d8299', paw: '#ffb0a6', hat: '#ffc93c' };
+  const asleep = p.act === 'sleep';
+  const moving = MOVING.has(p.act);
+  const digging = p.act === 'digdown' || p.act === 'digup';
+  const g = moving ? Math.sin(p.gait) : 0;
+  const y = asleep ? -7 : -9 - Math.abs(g) * 0.8;
+  const paw = digging ? Math.sin(p.t * 26) * 4 : p.act === 'happy' ? Math.sin(p.t * 14) * 3 - 5 : 0;
+  b.line([-10, y + 3, -14, y + 1 + Math.sin(p.t * 3)], 2, C.paw);
+  b.line([-5, -2, -6 - g * 2, -1.3], 3, C.paw);
+  b.el(-1, y, 11, 8 + Math.sin(p.t * 2) * 0.3, C.body);
+  b.el(1, y + 4, 8, 3, C.light);
+  b.line([2, y + 4, 6 - g * 3, digging ? y - 6 - paw : -2 + paw], 4.4, C.dark);
+  const hx = 7;
+  const hy = y - 3 + (p.nod || 0);
+  b.el(hx, hy, 7, 6, C.body);
+  b.poly([hx + 3, hy - 3, hx + 12, hy + 1.6, hx + 3, hy + 4], C.light);
+  b.el(hx + 11, hy + 1.4, 2, 1.8, '#ff7f93');
+  if (p.eye === 'open') b.dot(hx + 3, hy - 1, 2, 2, INK);
+  else eye(b, hx + 3, hy - 1, p);
+  b.line([hx + 4, hy + 2.4, hx + 1, hy + 3.4], 0.8, C.dark); // whisker
+  b.el(hx - 1.4, hy - 4, 6.4, 4, C.hat);
+  b.line([hx - 7, hy - 2.8, hx + 5.6, hy - 3.6], 1.8, darker(C.hat, 0.2));
+  b.el(hx + 3, hy - 5.4, 2, 2, '#fffbe0');
+  const px = 7 + g * 3;
+  const py = digging ? y - 4 + paw : -2.4 + paw;
+  b.line([3, y + 3, px, py], 4.4, C.body);
+  b.el(px + 1.4, py, 3.6, 2.6, C.paw);
+}
+
+// ---------- Robot ----------
+function robot(b, p) {
+  const C = { body: '#c9d3df', dark: '#8696a8', screen: '#17233a', trim: '#ff8a3c' };
+  const power = p.battery ?? 1;
+  const off = p.act === 'reboot' && p.t < 1.3;
+  const asleep = p.act === 'sleep' || off;
+  const glow = off ? '#33415c' : power < 0.25 ? '#ff5d5d' : '#5cf2e3';
+  const moving = MOVING.has(p.act) || p.act === 'roll';
+  const box = (x, y, w, h, c) => b.poly([x, y, x + w, y, x + w, y + h, x, y + h], c);
+  const g = moving ? Math.sin(p.gait) : 0;
+  const drop = asleep ? 3 : 0;
+  const all = () => {
+    const step = (x, s) => {
+      b.line([x, -8, x + s * 3, -2 - Math.max(0, s) * 2], 2.8, C.dark);
+      box(x + s * 3 - 2.4, -3 - Math.max(0, s) * 2, 7, 3, C.trim);
+    };
+    step(-4, -g);
+    const y = -19 + drop - Math.abs(g);
+    const arm = p.arm !== undefined ? p.arm : p.act === 'happy' ? -1 : asleep ? 0.2 : g * 0.4;
+    const hand = (side, a) => {
+      b.line([side * 7.4, y + 4, side * 11, y + 7 + a * 5, side * 13, y + 7 + a * 9], 2.4, C.dark);
+      b.el(side * 13, y + 7 + a * 9, 2, 2, C.trim);
+    };
+    hand(-1, p.arm !== undefined ? -arm : arm);
+    box(-7.6, y, 15.2, 12, C.body);
+    box(-7.6, y + 9.6, 15.2, 2.4, C.dark);
+    for (let i = 0; i < 3; i++) box(-4 + i * 3.2, y + 4, 2.2, 3.4, power > (i + 0.4) / 3.4 && !off ? (power < 0.25 ? '#ff5d5d' : '#7be36b') : C.screen);
+    step(3, g);
+    hand(1, arm);
+    const hy = y - 12 + (p.nod || 0) * 0.7;
+    b.line([0, hy, 0, hy - 4], 1.4, C.dark);
+    b.el(0, hy - 5, 2, 2, off ? C.dark : Math.sin(p.t * 5) > 0 ? C.trim : '#ffd9a8');
+    box(-8.6, hy, 18, 11.4, C.body);
+    box(-5.6, hy + 2, 13.4, 7.4, C.screen);
+    const eyes = asleep ? 'closed' : p.eye;
+    if (p.act === 'scan') box(-5 + (Math.sin(p.t * 7) + 1) * 4.6, hy + 2.6, 2.4, 6.2, glow);
+    else {
+      eye(b, -1, hy + 5, { eye: eyes }, glow);
+      eye(b, 4, hy + 5, { eye: eyes }, glow);
+    }
+    if (p.mouth) b.dot(1, hy + 8, 3, 1, glow);
+  };
+  if (p.act === 'roll') b.at(0, -16, p.gait * 0.55, () => b.at(0, 16, 0, all));
+  else all();
+}
+
+// ---------- Chameleon ----------
+export const CHAMELEON = '#62c46c';
+function chameleon(b, p) {
+  const body = p.color || CHAMELEON;
+  const dark = darker(body, 0.26);
+  const light = mixHex(body, '#fff7c8', 0.45);
+  const asleep = p.act === 'sleep';
+  const moving = MOVING.has(p.act);
+  const g = moving ? Math.sin(p.gait) : 0;
+  const y = (asleep ? -7 : -11) + Math.sin(p.t * 1.8) * 0.3;
+  // Curled tail
+  b.line([-7, y + 1, -17, y + 3, -18, y - 4], 3.4, body);
+  b.line([-18, y - 4, -17, y - 10, -12.6, y - 7], 2.8, body);
+  b.line([-12.6, y - 7, -12.6, y - 4, -14.6, y - 4.6], 2, dark);
+  const leg = (x, s, c) => {
+    if (asleep) return;
+    b.line([x, y + 2, x + s * 2.4, -1.6 - Math.max(0, s) * 2], 2.6, c);
+    b.line([x + s * 2.4, -1.4 - Math.max(0, s) * 2, x + s * 2.4 + 2.4, -1.4 - Math.max(0, s) * 2], 2, c);
+  };
+  leg(-4, -g, dark);
+  leg(6, g, dark);
+  b.el(0, y, 10.4, 6.4, body, -0.06);
+  [-6, -2, 2, 6].forEach((x) => b.poly([x - 1.8, y - 5, x, y - 8.6, x + 1.8, y - 5], dark));
+  [-5, 0, 5].forEach((x) => b.line([x, y - 3.6, x - 1, y + 1.8], 1.6, light));
+  leg(-6, g, body);
+  leg(4, -g, body);
+  const hx = 12;
+  const hy = y - 3 + (p.nod || 0);
+  b.poly([hx - 6, hy - 1, hx - 6, hy - 11, hx + 3, hy - 4], dark); // crest
+  b.el(hx, hy, 6.8, 5.4, body);
+  b.el(hx + 4, hy + 1.4, 4, 3, body);
+  b.line([hx + 1, hy + 3, hx + 7, hy + 2.4], 0.9, dark);
+  b.el(hx + 1, hy - 1.6, 3.4, 3.4, light);
+  if (asleep || p.eye !== 'open') eye(b, hx + 1, hy - 2, { eye: p.eye === 'happy' ? 'happy' : 'closed' });
+  else b.dot(hx + 1 + Math.round(Math.sin(p.t * 1.3)), hy - 2 + Math.round(Math.cos(p.t * 0.9)), 2, 2, INK); // looks everywhere
+  if (p.act === 'tongue') {
+    const k = Math.sin(Math.min(1, p.t / 0.5) * Math.PI);
+    if (k > 0.05) {
+      b.line([hx + 7, hy + 2, hx + 7 + 21 * k, hy - 7 * k], 1.8, '#ff6f8b');
+      b.el(hx + 7 + 21 * k, hy - 7 * k, 2.2, 2.2, '#ff6f8b');
+    }
+  }
+}
+
+// ---------- Slime ----------
+function slime(b, p) {
+  const C = { body: '#6fdc8c', dark: '#3fae6a', light: '#d6ffd9' };
+  const blob = (x, y, k, squash) => {
+    const w = 11.5 * k * (1 + squash);
+    const h = 9.4 * k * (1 - squash * 0.9);
+    b.el(x, y - Math.min(3, h) * 0.9, w * 1.08, Math.min(3.4, h), C.dark);
+    b.el(x, y - h, w, h, C.body);
+    b.el(x - w * 0.42, y - h * 1.45, w * 0.2, h * 0.16, C.light, -0.5);
+    b.dot(x - w * 0.66, y - h * 0.9, 1, 1, C.light);
+    const ey = Math.round(y - h * 1.05);
+    eye(b, Math.round(x + 1 * k), ey, p, '#14402a', k > 0.8 ? 3 : 2);
+    eye(b, Math.round(x + 6 * k), ey, p, '#14402a', k > 0.8 ? 3 : 2);
+    if (h > 5) b.dot(x + 3 * k, ey + 3, p.mouth ? 3 : 2, p.mouth ? 2 : 1, '#14402a');
+  };
+  if (p.act === 'split') {
+    const k = Math.sqrt(Math.sin(Math.min(1, p.t / SPLIT_TIME) * Math.PI));
+    const hop = Math.abs(Math.sin(p.t * 7)) * 5 * k;
+    blob(-17 * k, -hop, 1 - 0.3 * k, 0.12 * Math.sin(p.t * 14));
+    blob(17 * k, -5 * k + hop, 1 - 0.3 * k, -0.12 * Math.sin(p.t * 14));
+    return;
+  }
+  const wobble = p.act === 'happy' ? Math.sin(p.t * 14) * 0.16 : Math.sin(p.t * 2.6) * 0.05;
+  const pose = p.act === 'flat' ? 0.45 : p.act === 'sleep' ? 0.28 : p.act === 'sad' ? 0.3 : p.air ? -0.2 : 0;
+  blob(0, 0, 1, Math.min(0.8, pose + wobble + (p.squash || 0)));
+}
+export const SPLIT_TIME = 2.8;
+
+// Slime copying somebody: any drawing, all in jelly colours
+const JELLY = [hexToRgb('#1f8a55'), hexToRgb('#c9ffcf')];
+
 const PET_ART = {
   cat: { draw: cat, outline: '#5b2c14' },
   dog: { draw: dog, outline: '#4a2c20' },
@@ -649,7 +946,15 @@ const PET_ART = {
   frog: { draw: frog, outline: '#234d1c' },
   turtle: { draw: turtle, outline: '#3c2616' },
   dragon: { draw: dragon, outline: '#3a2166' },
-  ghost: { draw: ghost, outline: '#6a5fa8' }
+  ghost: { draw: ghost, outline: '#6a5fa8' },
+  octopus: { draw: octopus, outline: '#7a2440' },
+  raccoon: { draw: raccoon, outline: '#22242f' },
+  sloth: { draw: sloth, outline: '#3d2c20' },
+  spider: { draw: spider, outline: '#241c4d' },
+  mole: { draw: mole, outline: '#241f2c' },
+  robot: { draw: robot, outline: '#2c3848' },
+  chameleon: { draw: chameleon, outline: '#1f4d2c' },
+  slime: { draw: slime, outline: '#1c5c38' }
 };
 
 // Draws one pet pose into its own small canvas
@@ -671,7 +976,7 @@ export class PetSprite {
 
   render(kind, pose) {
     const { ctx, canvas, zoom } = this;
-    const art = PET_ART[kind];
+    const art = PET_ART[pose.as] || PET_ART[kind];
     const w = canvas.width;
     const h = canvas.height;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -687,7 +992,13 @@ export class PetSprite {
     const d = img.data;
     const solid = new Uint8Array(w * h);
     for (let i = 0; i < solid.length; i++) solid[i] = d[i * 4 + 3] > 120 ? 1 : 0;
-    const ol = hexToRgb(art.outline);
+    const ol = hexToRgb(pose.as ? PET_ART[kind].outline : pose.color ? mixHex(pose.color, '#140c1c', 0.68) : art.outline);
+    if (pose.as) {
+      for (let i = 0; i < d.length; i += 4) {
+        const k = (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255;
+        for (let c = 0; c < 3; c++) d[i + c] = JELLY[0][c] + (JELLY[1][c] - JELLY[0][c]) * k;
+      }
+    }
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const i = y * w + x;

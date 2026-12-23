@@ -175,13 +175,391 @@ function* ghostBoo(m) {
   return 1;
 }
 
+// The panda eats, the raccoon has an idea
+function* raccoonAndPanda(m) {
+  const { w } = m;
+  const thief = m.pet('raccoon');
+  const panda = m.pet('panda');
+  panda.start('eat');
+  const side = thief.x >= panda.x ? 1 : -1;
+  yield* m.travel(thief, panda.x + side * m.gap, 74, 'stalk');
+  m.lookAt(panda, thief);
+  yield 0.5;
+  thief.say(w, 'yoink!', '#ffd166');
+  thief.carry = 'bamboo';
+  panda.start('sad');
+  yield 0.3;
+  panda.say(w, 'hey!');
+  yield* m.travel(thief, thief.x + m.openSide(panda.x) * 230, 210, 'run');
+  m.lookAt(thief, panda);
+  thief.start('sit');
+  yield 1;
+  panda.say(w, '...');
+  yield 1.2;
+  if (Math.random() < 0.55 + m.level * 0.2) {
+    thief.say(w, 'sorry');
+    yield* m.travel(thief, panda.x + (thief.x >= panda.x ? 1 : -1) * m.gap, 90);
+    m.faceEachOther();
+    thief.carry = null;
+    panda.start('eat');
+    thief.start('sit');
+    panda.say(w, 'share?');
+    m.hearts(panda, 2);
+    m.hearts(thief, 2);
+    yield 2;
+    return 3;
+  }
+  thief.carry = null;
+  m.prop({ type: 'item', item: 'bamboo', x: thief.x + thief.face * 22, z: 3, lane: thief.lane });
+  thief.say(w, 'my stash!');
+  yield [m.act(thief, 'groom', 1.6), m.act(panda, 'hmph', 1.4)];
+  return 1;
+}
+
+// Never steal a dog's bone
+function* raccoonAndDog(m) {
+  const { w } = m;
+  const thief = m.pet('raccoon');
+  const dog = m.pet('dog');
+  dog.carry = 'bone';
+  dog.start('sit');
+  yield* m.travel(thief, dog.x + (thief.x >= dog.x ? 1 : -1) * m.gap, 80, 'stalk');
+  dog.carry = null;
+  thief.carry = 'bone';
+  thief.say(w, 'mine!', '#ffd166');
+  yield 0.25;
+  dog.say(w, '!!');
+  for (let round = 0; round < 2; round++) {
+    const dir = m.openSide(thief.x);
+    const to = clamp(thief.x + dir * 330, w.minX, w.maxX);
+    const follow = function* follow() {
+      yield 0.35;
+      yield* m.travel(dog, to - dir * m.gap * 0.8, 215, 'run');
+    };
+    yield [m.travel(thief, to, 205, 'run'), follow()];
+    if (!round) dog.say(w, 'woof!');
+  }
+  m.faceEachOther();
+  thief.say(w, 'ok, ok');
+  yield 0.5;
+  thief.carry = null;
+  dog.carry = 'bone';
+  m.hearts(dog, 2);
+  yield [m.act(dog, 'happy', 1.5), m.act(thief, 'happy', 1.5, 'fun!')];
+  dog.carry = null;
+  return 2;
+}
+
+// Partners in crime: they have a secret handshake
+function* raccoonAndFox(m) {
+  const { w } = m;
+  const { a, b } = m;
+  yield* m.approach();
+  m.faceEachOther();
+  m.pet('raccoon').say(w, 'psst');
+  yield* m.act(m.pet('raccoon'), 'groom', 1);
+  m.pet('fox').say(w, 'hehe');
+  yield 0.6;
+  for (let i = 0; i < 2; i++) {
+    yield [m.bounce(a, 18), m.bounce(b, 18)];
+    w.emit({ type: 'spark', x: (a.x + b.x) / 2, z: 40 * w.size, lane: a.lane, color: '#ffd166', vz: 20, max: 0.5 });
+  }
+  // Off on tiptoe, freezing whenever somebody might be looking
+  const dir = m.openSide((a.x + b.x) / 2);
+  for (let i = 0; i < 2; i++) {
+    yield [m.travel(a, a.x + dir * 80, 62, 'stalk'), m.travel(b, b.x + dir * 80, 62, 'stalk')];
+    a.start('sit');
+    b.start('sit');
+    a.face = -dir;
+    b.face = dir;
+    (i ? b : a).note(w);
+    yield 0.9;
+  }
+  m.hearts(a, 1);
+  m.hearts(b, 1);
+  return 3;
+}
+
+// The slowest race there is
+function* slothAndTurtle(m) {
+  const { w } = m;
+  const sloth = m.pet('sloth');
+  const turtle = m.pet('turtle');
+  yield* m.approach();
+  const dir = m.openSide((sloth.x + turtle.x) / 2);
+  sloth.laneTo = turtle.laneTo + 14;
+  sloth.face = dir;
+  turtle.face = dir;
+  const front = dir > 0 ? Math.max(sloth.x, turtle.x) : Math.min(sloth.x, turtle.x);
+  m.prop({ type: 'flag', x: clamp(front + dir * 220, w.minX, w.maxX), z: 0, lane: turtle.laneTo + 8 });
+  for (const word of ['3', '2', '1']) {
+    sloth.say(w, word);
+    yield 0.9;
+  }
+  turtle.say(w, 'go!', '#ffd166');
+  yield [m.travel(sloth, sloth.x + dir * 70, 20), m.travel(turtle, turtle.x + dir * 80, 24)];
+  sloth.say(w, 'yaaawn');
+  yield 1;
+  sloth.start('sleep');
+  turtle.say(w, 'just a minute');
+  yield 1;
+  turtle.start('sleep');
+  yield 6;
+  sloth.start('sit');
+  sloth.say(w, 'who won?');
+  yield 1.2;
+  turtle.start('look');
+  turtle.say(w, 'dunno');
+  yield 1.2;
+  m.hearts(sloth, 2);
+  m.hearts(turtle, 2);
+  yield [m.act(sloth, 'happy', 1.2), m.act(turtle, 'happy', 1.2)];
+  return 3;
+}
+
+// Up on its thread, to height z
+function* dangle(m, spider, z, time) {
+  spider.start('thread', { tz: z, speed: 150 * m.w.size, dur: 1e6 });
+  yield time;
+}
+
+// Best toy ever: it dangles
+function* spiderAndCat(m) {
+  const { w } = m;
+  const spider = m.pet('spider');
+  const cat = m.pet('cat');
+  m.settle(cat);
+  const side = cat.x + 44 * w.size > w.maxX ? -1 : cat.x - 44 * w.size < w.minX ? 1 : spider.x >= cat.x ? 1 : -1;
+  yield* m.travel(spider, cat.x + side * 44 * w.size, 120, 'run');
+  yield* dangle(m, spider, 90 * w.size, 0.9);
+  m.lookAt(cat, spider);
+  cat.say(w, '?');
+  yield 0.6;
+  for (let i = 0; i < 3; i++) {
+    yield* dangle(m, spider, 26 * w.size, 0.55);
+    cat.start('swat');
+    yield 0.25;
+    if (i < 2) spider.say(w, i ? 'missed!' : 'tee hee');
+    yield* dangle(m, spider, 80 * w.size, 0.6);
+  }
+  // Boop
+  spider.face = -side;
+  cat.start('sit');
+  yield* dangle(m, spider, 30 * w.size, 0.6);
+  spider.say(w, 'boop');
+  m.hearts(cat, 2);
+  yield 0.7;
+  yield* dangle(m, spider, 0, 0.7);
+  spider.z = 0;
+  yield [m.act(cat, 'happy', 1.3, 'mew'), m.act(spider, 'happy', 1.3)];
+  return 2;
+}
+
+// Is it food? Is it a friend?
+function* spiderAndFrog(m) {
+  const { w } = m;
+  const spider = m.pet('spider');
+  const frog = m.pet('frog');
+  yield* m.approach();
+  m.faceEachOther();
+  frog.say(w, 'snack?');
+  yield 0.9;
+  spider.say(w, 'eep!');
+  yield* m.bounce(spider, 20);
+  frog.start('tongue');
+  yield 0.6;
+  spider.start('happy');
+  spider.say(w, 'that tickles!');
+  yield 1.3;
+  frog.start('idle');
+  frog.say(w, 'hmm...');
+  yield 1;
+  frog.say(w, 'friend.', '#ffd166');
+  m.hearts(frog, 2);
+  m.hearts(spider, 3);
+  yield* m.bounce(frog, 26);
+  yield* m.act(spider, 'happy', 1);
+  return 3;
+}
+
+// Every bunny wants its own tunnel
+function* moleAndBunny(m) {
+  const { w } = m;
+  const mole = m.pet('mole');
+  const bunny = m.pet('bunny');
+  yield* m.approach();
+  m.faceEachOther();
+  yield* m.act(mole, 'happy', 0.8, 'tunnel?');
+  yield* m.bounce(bunny, 22);
+  bunny.say(w, 'yes!');
+  yield 0.4;
+  const dir = m.openSide((mole.x + bunny.x) / 2);
+  const goal = (dir > 0 ? Math.max(mole.x, bunny.x) : Math.min(mole.x, bunny.x)) + dir * 260;
+  const end = clamp(goal, w.minX + m.gap, w.maxX - m.gap);
+  const second = function* second() {
+    yield 0.7;
+    yield* m.burrow(bunny, end - dir * m.gap);
+    bunny.say(w, 'again!');
+    yield* m.bounce(bunny, 30);
+  };
+  yield [m.burrow(mole, end), second()];
+  m.faceEachOther();
+  m.hearts(mole, 2);
+  m.hearts(bunny, 2);
+  yield [m.act(mole, 'happy', 1.3), m.act(bunny, 'happy', 1.3)];
+  return 3;
+}
+
+// That roar was too loud for its little circuits
+function* robotAndDino(m) {
+  const { w } = m;
+  const robot = m.pet('robot');
+  const dino = m.pet('dino');
+  yield* m.approach();
+  m.faceEachOther();
+  yield* m.act(robot, 'scan', 1.4, 'scanning');
+  yield* m.act(dino, 'roar', 1.2, 'RAWR!', '#ffd166');
+  robot.say(w, 'bzzzt', '#ff5d5d');
+  w.sparks(robot, 8);
+  robot.start('reboot');
+  yield 0.8;
+  dino.say(w, 'oops');
+  dino.start('sad');
+  yield 1.2;
+  robot.say(w, 'hello world', '#5cf2e3');
+  yield 1;
+  // It learned something
+  robot.start('happy');
+  robot.say(w, 'RAWR.EXE', '#5cf2e3');
+  yield 1;
+  m.hearts(dino, 3);
+  yield* m.act(dino, 'happy', 1.4, 'haha!');
+  return 3;
+}
+
+// One fly, two very long tongues
+function* chameleonAndFrog(m) {
+  const { w } = m;
+  const cham = m.pet('chameleon');
+  const frog = m.pet('frog');
+  yield* m.approach();
+  m.faceEachOther();
+  for (let round = 0; round < 2; round++) {
+    const fly = w.emit({ type: 'fly', x: (cham.x + frog.x) / 2, z: 30 * w.size, lane: cham.lane, max: 2 });
+    cham.start('idle');
+    frog.start('idle');
+    yield 1;
+    cham.say(w, '!');
+    frog.say(w, '!');
+    yield 0.5;
+    cham.start('tongue');
+    frog.start('tongue');
+    yield 0.25;
+    if (fly) fly.max = 0;
+    if (!round) {
+      w.sparks({ x: (cham.x + frog.x) / 2, z: 0, lane: cham.lane }, 5);
+      cham.say(w, 'ow!');
+      frog.say(w, 'ow!');
+      yield 1.2;
+    } else yield 0.4;
+  }
+  const lucky = Math.random() < 0.5 ? cham : frog;
+  const other = m.other(lucky);
+  if (other === cham) cham.wear = '#4f7fd9'; // blue with envy
+  lucky.say(w, 'yum!');
+  yield [m.act(lucky, 'happy', 1.2), m.act(other, 'sad', 1.2)];
+  other.say(w, 'good one');
+  cham.wear = null;
+  m.hearts(lucky, 1);
+  yield 0.8;
+  return 2;
+}
+
+// Who has the best colours?
+function* octopusAndChameleon(m) {
+  const { w } = m;
+  const octo = m.pet('octopus');
+  const cham = m.pet('chameleon');
+  yield* m.approach();
+  m.faceEachOther();
+  octo.say(w, 'watch!');
+  yield 0.6;
+  for (const color of ['#4cc9f0', '#ffd166', '#b07cf2']) {
+    octo.wear = color;
+    yield* m.act(octo, 'wave', 0.8);
+    cham.wear = color;
+    yield* m.act(cham, 'happy', 0.8);
+  }
+  octo.wear = '#62c46c';
+  cham.wear = '#f2748c'; // each other
+  octo.say(w, 'you win!');
+  cham.say(w, 'no, you!');
+  m.hearts(octo, 2);
+  m.hearts(cham, 2);
+  yield [m.act(octo, 'happy', 1.8), m.act(cham, 'happy', 1.8)];
+  return 3;
+}
+
+// The slime likes you so much that it becomes you
+function* slimeMimic(m) {
+  const { w } = m;
+  const slime = m.pet('slime');
+  const model = m.other(slime);
+  if (model.flies) model.start('hover', { tx: model.x, tz: 12 });
+  else m.settle(model);
+  const side = slime.x >= model.x ? 1 : -1;
+  const spot = model.x + side * m.gap;
+  yield* m.travel(slime, spot < w.minX || spot > w.maxX ? model.x - side * m.gap : spot, 110);
+  m.faceEachOther();
+  slime.say(w, 'ooh!');
+  yield* m.act(slime, 'happy', 0.9);
+  slime.as = model.kind;
+  w.dust(slime, 6);
+  slime.start('idle');
+  yield 0.6;
+  model.say(w, '?!');
+  yield 0.9;
+  // Like a mirror, half a beat late
+  const copy = function* copy() {
+    yield 0.3;
+    yield* m.bounce(slime, 18);
+    yield* m.act(slime, 'happy', 0.8);
+  };
+  const lead = function* lead() {
+    yield* m.bounce(model, 18);
+    yield* m.act(model, 'happy', 0.8);
+  };
+  yield [lead(), copy()];
+  model.say(w, "that's me!");
+  yield 1;
+  slime.as = null;
+  w.dust(slime, 6);
+  slime.squash = 0.5;
+  slime.say(w, 'blorp!');
+  m.hearts(slime, 2);
+  m.hearts(model, 1);
+  yield* m.act(slime, 'happy', 1);
+  return 2;
+}
+
 const SCENES = {
   [pairKey('cat', 'dog')]: catAndDog,
   [pairKey('bunny', 'turtle')]: bunnyAndTurtle,
-  [pairKey('dino', 'dragon')]: dinoAndDragon
+  [pairKey('dino', 'dragon')]: dinoAndDragon,
+  [pairKey('raccoon', 'panda')]: raccoonAndPanda,
+  [pairKey('raccoon', 'dog')]: raccoonAndDog,
+  [pairKey('raccoon', 'fox')]: raccoonAndFox,
+  [pairKey('sloth', 'turtle')]: slothAndTurtle,
+  [pairKey('spider', 'cat')]: spiderAndCat,
+  [pairKey('spider', 'frog')]: spiderAndFrog,
+  [pairKey('mole', 'bunny')]: moleAndBunny,
+  [pairKey('robot', 'dino')]: robotAndDino,
+  [pairKey('chameleon', 'frog')]: chameleonAndFrog,
+  [pairKey('octopus', 'chameleon')]: octopusAndChameleon
 };
 
 // The special scene for this pair, or null when they just have ordinary meetings
 export function sceneFor(a, b) {
-  return SCENES[pairKey(a, b)] || (a === 'ghost' || b === 'ghost' ? ghostBoo : null);
+  const has = (kind) => a === kind || b === kind;
+  return SCENES[pairKey(a, b)] || (has('ghost') ? ghostBoo : has('slime') ? slimeMimic : null);
 }

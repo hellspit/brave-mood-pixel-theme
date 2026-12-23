@@ -109,8 +109,9 @@ export function* climbTo(prank, p, spot) {
 }
 
 // ---------- Who pushed that digit? ----------
-class ClockPrank extends Prank {
+export class ClockPrank extends Prank {
   static needs = ['cat', 'dragon'];
+  static usesClock = true;
 
   static possible(p, w, page) {
     return !!page.clock();
@@ -211,6 +212,12 @@ class ClockPrank extends Prank {
     yield* this.travel(hero, digit.x + digit.vx * 0.4, Math.max(run, 200), runAct);
     yield () => !digit.falling;
     if (Math.abs(hero.x - digit.x) > 24) yield* this.travel(hero, digit.x, Math.max(run, 200), runAct);
+    yield* this.deliver(hero, digit);
+  }
+
+  // Carry it to the clock and throw it back into its place
+  *deliver(hero, digit) {
+    const { run, runAct = 'run' } = SOCIAL[hero.kind];
     this.carrier = hero;
     digit.spin = 0;
     const home = this.page.clock();
@@ -367,13 +374,15 @@ class UnderPlayer extends Prank {
   }
 }
 
-const PRANKS = [ClockPrank, Peek, UnderPlayer];
+const PRANKS = { clock: ClockPrank, peek: Peek, under: UnderPlayer };
+const BAD_HELPERS = new Set(['turtle', 'sloth', 'raccoon']); // too slow, far too slow, can't be trusted
 const CLOCK_EVERY = 150; // seconds; people do want to read it
 
 // Decides when somebody gets an idea
 export class Playground {
-  constructor(world, page, free, busy) {
+  constructor(world, page, free, busy, games = {}) {
     this.world = world;
+    this.kinds = { ...PRANKS, ...games };
     this.page = page;
     this.free = free;
     this.busy = busy; // are pets performing already?
@@ -397,9 +406,9 @@ export class Playground {
     this.nextAt = this.clock + 1; // nobody has time: ask again shortly
     const ideas = [];
     pets.filter((p) => this.able(p)).forEach((p) => {
-      PRANKS.forEach((Kind) => {
-        if (!Kind.needs.includes(p.kind) || !Kind.possible(p, this.world, this.page)) return;
-        if (Kind === ClockPrank && this.clock < this.clockAt) return;
+      Object.values(this.kinds).forEach((Kind) => {
+        if (!Kind.needs.includes(p.kind) || !Kind.possible(p, this.world, this.page, this.others(p, pets))) return;
+        if (Kind.usesClock && this.clock < this.clockAt) return;
         ideas.push({ Kind, p });
       });
     });
@@ -410,26 +419,32 @@ export class Playground {
 
   // Free, or in the middle of nothing more than a nap or a dance
   able(p) {
-    return this.free(p) || (!p.meeting && !p.air && (p.act === 'sleep' || p.act === 'dance'));
+    return this.free(p) || (!p.meeting && !p.air && (p.act === 'sleep' || p.act === 'dance') && (p.flies || p.z < 1));
+  }
+
+  others(p, pets) {
+    return pets.filter((o) => o !== p && this.able(o));
   }
 
   begin(Kind, p, pets) {
+    const cast = Kind.cast ? Kind.cast(p, this.world, this.page, this.others(p, pets)) : [p];
+    if (!cast) return null;
     this.last = Kind;
-    if (Kind === ClockPrank) this.clockAt = this.clock + CLOCK_EVERY;
-    this.scene = new Kind([p], this.world, this.page, (digit) => this.findHelper(digit, pets, p));
+    if (Kind.usesClock) this.clockAt = this.clock + CLOCK_EVERY;
+    this.scene = new Kind(cast, this.world, this.page, (digit) => this.findHelper(digit, pets, p));
     return this.scene;
   }
 
-  // For tests: 'clock' | 'peek' | 'under'
+  // For tests: 'clock', 'peek', 'under' or one of the games
   beginNamed(name, p, pets) {
-    return this.begin({ clock: ClockPrank, peek: Peek, under: UnderPlayer }[name], p, pets);
+    return this.begin(this.kinds[name], p, pets);
   }
 
   // Whoever can get there soonest; the dog loves this job
   findHelper(digit, pets, culprit) {
     const eta = (p) => (Math.abs(p.x - digit.x) / Math.max(200, SOCIAL[p.kind].run)) * (p.kind === 'dog' ? 0.3 : 1);
     return pets
-      .filter((p) => p !== culprit && !p.flies && p.kind !== 'turtle' && (this.free(p) || (p.act === 'dance' && !p.meeting && !p.air)))
+      .filter((p) => p !== culprit && !p.flies && !BAD_HELPERS.has(p.kind) && (this.free(p) || (p.act === 'dance' && !p.meeting && !p.air)))
       .sort((a, b) => eta(a) - eta(b))[0];
   }
 

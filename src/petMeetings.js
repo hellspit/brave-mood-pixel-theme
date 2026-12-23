@@ -85,7 +85,63 @@ export const SOCIAL = {
       yield* m.act(p, 'fade', 0.6);
       yield* m.act(p, 'happy', 1, 'oooh');
     }
+  },
+  octopus: {
+    nature: 'calm', walk: 66, run: 150, rest: 'idle',
+    *hello(p, m) { yield* m.act(p, 'wave', 1.4, 'blub!'); } // with four arms
+  },
+  raccoon: {
+    nature: 'playful', walk: 78, run: 205, rest: 'sit',
+    *hello(p, m) { yield* m.act(p, 'groom', 1.1, 'heh'); } // rubs its paws together
+  },
+  sloth: {
+    nature: 'calm', walk: 24, run: 44, runAct: 'walk', rest: 'sit',
+    *hello(p, m) {
+      yield 1.1; // still thinking of something to say
+      yield* m.act(p, 'sit', 1.6, 'heeey...');
+    }
+  },
+  spider: {
+    nature: 'shy', walk: 84, run: 180, rest: 'idle',
+    *hello(p, m) { yield* m.act(p, 'happy', 1, 'tik tik'); }
+  },
+  mole: {
+    nature: 'shy', walk: 46, run: 130, rest: 'idle',
+    *hello(p, m) {
+      yield* m.act(p, 'digdown', 0.6);
+      yield* m.act(p, 'digup', 0.5, 'hi!');
+      yield* m.act(p, 'idle', 0.3);
+    }
+  },
+  robot: {
+    nature: 'proud', walk: 60, run: 125, rest: 'idle',
+    *hello(p, m) { yield* m.act(p, 'scan', 1.3, 'beep boop'); },
+    *showOff(p, m) {
+      yield* m.act(p, 'scan', 1);
+      yield* m.act(p, 'happy', 1, 'bzzt!', '#5cf2e3');
+    }
+  },
+  chameleon: {
+    nature: 'shy', walk: 40, run: 120, rest: 'idle',
+    *hello(p, m) {
+      p.wear = COATS[m.other(p).kind]; // dresses up as its new friend
+      yield* m.act(p, 'happy', 1.5, 'like you!');
+    }
+  },
+  slime: {
+    nature: 'playful', walk: 60, run: 150, hop: true, rest: 'idle',
+    *hello(p, m) {
+      p.say(m.w, 'blorp');
+      yield* m.bounce(p, 20);
+      yield* m.act(p, 'happy', 0.6);
+    }
   }
+};
+
+// Everybody's main colour, for the chameleon
+const COATS = {
+  cat: '#f4a24c', dog: '#e6d3b8', dino: '#5fbf63', bunny: '#f3e7dc', fox: '#ee6b2d', panda: '#f0ede6', penguin: '#4a5a8a', duck: '#ffd84a', frog: '#6cc04a', turtle: '#b98149',
+  dragon: '#9b6bdf', ghost: '#e4e0ff', octopus: '#f2748c', raccoon: '#8f96a6', sloth: '#a58362', spider: '#6b5bb8', mole: '#6f657c', robot: '#c9d3df', slime: '#6fdc8c'
 };
 
 const BUSY_OK = new Set(['idle', 'sit', 'walk', 'groom', 'eat', 'freeze', 'flap', 'peck', 'look', 'hover', 'fly', 'follow']);
@@ -134,6 +190,10 @@ export class Gathering {
     p.laneTo = p.home;
     p.cooldown = Math.max(p.cooldown, 3);
     p.then = null;
+    p.carry = null;
+    p.as = null;
+    p.wear = null;
+    p.cord = null;
     if (!p.air) p.start('idle', { dur: rand(0.3, 1) });
   }
 
@@ -195,6 +255,20 @@ export class Gathering {
       yield () => !p.air;
       yield Math.max(0.05, Math.abs(dx) / speed - airTime);
     }
+  }
+
+  // Dig in here, come up at x. Anybody can, with a mole around
+  *burrow(p, x) {
+    const { w } = this;
+    const to = clamp(x, w.minX, w.maxX);
+    w.mound(p);
+    yield* this.act(p, 'digdown', 0.8);
+    p.start('tunnel', { tx: to, speed: Math.max(170, Math.abs(to - p.x) / 5) });
+    const start = this.age;
+    yield () => Math.abs(p.x - to) < 5 || this.age - start > 7;
+    w.mound(p);
+    yield* this.act(p, 'digup', 0.6);
+    p.start('idle');
   }
 
   lookAt(p, other) {
@@ -594,7 +668,7 @@ export class Matchmaker {
   }
 
   free(p) {
-    return !p.meeting && !p.air && BUSY_OK.has(p.act) && p.alpha > 0.8;
+    return !p.meeting && !p.air && BUSY_OK.has(p.act) && p.alpha > 0.8 && (p.flies || p.z < 1);
   }
 
   update(dt, pets) {
@@ -669,6 +743,8 @@ export class Matchmaker {
     const [from, to] = SOCIAL[a.kind].walk >= SOCIAL[b.kind].walk ? [a, b] : [b, a];
     const meeting = new Meeting(from, to, this.world, options);
     this.active.push(meeting);
+    from.lastMet = to.kind;
+    to.lastMet = from.kind;
     this.met.set(pairKey(a.kind, b.kind), this.clock);
     this.nextAt = this.clock + rand(15, 30);
     return meeting;
