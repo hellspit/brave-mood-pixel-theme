@@ -28,6 +28,7 @@ While a song plays on Spotify, its title and artist are sent to [LRCLIB](https:/
 No packages needed, just Node 22+ and Edge, Chrome or Brave (or set `BROWSER` to its path). They use a throwaway profile:
 ```
 node tests/page.test.mjs
+node tests/spotify.test.mjs
 node tests/pets.test.mjs
 node tests/dance.test.mjs
 node tests/playground.test.mjs

@@ -3,6 +3,7 @@ import { WORLD_ANIMATIONS, WORLD_CATEGORIES } from './src/worlds.js';
 import { PixelEngine } from './src/pixelEngine.js';
 import { loadSettings, onSettingsChange, saveSettings } from './src/storage.js';
 import { exportBraveBrowserThemeZip } from './src/themeExporter.js';
+import { renderButtons } from './src/buttonList.js';
 import { hexToRgb } from './src/pixelHelpers.js';
 import { fontMask, fontSupports, renderPixelText } from './src/pixelFont.js';
 import { Spotify, getRedirectUrl } from './src/spotify.js';
@@ -16,6 +17,12 @@ import { STYLES } from './src/petDances.js';
 const canvas = document.getElementById('pixel-canvas');
 const engine = new PixelEngine(canvas);
 const spotify = new Spotify();
+// Connected or disconnected in another tab
+spotify.onChange = () => {
+  renderMusicUi();
+  refreshNowPlaying();
+  renderPetDance();
+};
 
 const sidebarToggle = document.getElementById('sidebar-toggle');
 const sidebarClose = document.getElementById('sidebar-close');
@@ -1105,72 +1112,65 @@ function renderControls(settings, activeTheme) {
   const inMoodMode = !activeTheme.worldIndex;
 
   // Moods
-  moodGrid.innerHTML = '';
-  MOODS.forEach((m) => {
+  const makeMood = (m) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'mood-btn';
-    if (inMoodMode && activeTheme.id !== 50 && activeTheme.mood === m.id && settings.specialId === null) {
-      btn.classList.add('active');
-    }
     btn.textContent = `${m.icon} ${m.name}`;
     btn.title = m.desc;
     btn.addEventListener('click', async () => {
       await selectTheme({ mood: m.id, specialId: null, worldId: null });
     });
-    moodGrid.appendChild(btn);
-  });
+    return btn;
+  };
+  const byDay = inMoodMode && activeTheme.id !== 50 && settings.specialId === null;
+  renderButtons(moodGrid, MOODS, makeMood, (m) => byDay && activeTheme.mood === m.id);
 
   // Days
   btnDayAuto.classList.toggle('active', inMoodMode && settings.dayOverride === 'auto' && settings.specialId === null);
-  dayGrid.innerHTML = '';
-  DAYS.forEach((d) => {
+  const makeDay = (d) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'day-btn';
-    if (inMoodMode && activeTheme.id !== 50 && effectiveDay === d.id && settings.specialId === null) {
-      btn.classList.add('active');
-    }
     btn.textContent = d.short;
     btn.title = d.name;
     btn.addEventListener('click', async () => {
       await selectTheme({ dayOverride: d.id, specialId: null, worldId: null });
     });
-    dayGrid.appendChild(btn);
-  });
+    return btn;
+  };
+  renderButtons(dayGrid, DAYS, makeDay, (d) => byDay && effectiveDay === d.id);
 
   btnSpecial50.classList.toggle('active', inMoodMode && activeTheme.id === 50);
 
   // Gallery 1..50
-  galleryGrid.innerHTML = '';
-  ANIMATIONS.forEach((anim) => {
+  const makeItem = (anim) => {
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'gallery-item';
-    if (inMoodMode && anim.id === activeTheme.id) item.classList.add('active');
     item.textContent = `#${anim.id}`;
     item.title = `#${anim.id}: ${anim.name}`;
     item.addEventListener('click', async () => {
       await selectTheme({ specialId: anim.id, worldId: null });
     });
-    galleryGrid.appendChild(item);
-  });
+    return item;
+  };
+  renderButtons(galleryGrid, ANIMATIONS, makeItem, (anim) => inMoodMode && anim.id === activeTheme.id);
 }
 
 function renderWorldsSection(activeTheme) {
-  worldCatsEl.innerHTML = '';
-  WORLD_CATEGORIES.forEach((cat) => {
+  const makeCat = (cat) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'cat-btn';
-    if (cat.id === activeWorldCategory) btn.classList.add('active');
     btn.textContent = cat.name;
     btn.addEventListener('click', () => {
       activeWorldCategory = cat.id;
       renderWorldsSection(getActiveTheme());
     });
-    worldCatsEl.appendChild(btn);
-  });
+    return btn;
+  };
+  renderButtons(worldCatsEl, WORLD_CATEGORIES, makeCat, (cat) => cat.id === activeWorldCategory);
 
   const q = worldSearchQuery.trim().toLowerCase();
   const filtered = WORLD_ANIMATIONS.filter((w) => {
@@ -1179,12 +1179,10 @@ function renderWorldsSection(activeTheme) {
     return catOk && queryOk;
   });
 
-  worldsListEl.innerHTML = '';
-  filtered.forEach((w) => {
+  const makeWorld = (w) => {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'world-item';
-    if (activeTheme.worldIndex && activeTheme.worldIndex === w.worldIndex) btn.classList.add('active');
 
     const title = document.createElement('span');
     title.textContent = w.name;
@@ -1197,8 +1195,9 @@ function renderWorldsSection(activeTheme) {
     btn.addEventListener('click', async () => {
       await selectTheme({ worldId: w.id });
     });
-    worldsListEl.appendChild(btn);
-  });
+    return btn;
+  };
+  renderButtons(worldsListEl, filtered, makeWorld, (w) => activeTheme.worldIndex === w.worldIndex);
 }
 
 function getFaviconUrl(pageUrl) {
@@ -1478,10 +1477,6 @@ canvas.addEventListener('click', (e) => {
   if (leftOpen) setLeftSidebarOpen(false);
   if (rightOpen || leftOpen) return;
   if (petLayer.click(e.clientX, e.clientY)) return;
-  if (!currentSettings?.clickFx) {
-    petLayer.call(e.clientX);
-    return;
-  }
   const p = engine.screenToScene(e.clientX, e.clientY, window.innerWidth, window.innerHeight);
   // Clicking the song trail at the bottom jumps to that point in the song
   const seekTo = engine.musicTrailHit(p.x, p.y);
@@ -1492,7 +1487,7 @@ canvas.addEventListener('click', (e) => {
     spotify.seek(ms).catch((err) => setMusicStatus(err.message, true));
     return;
   }
-  engine.interact(p.x, p.y);
+  if (currentSettings?.clickFx) engine.interact(p.x, p.y);
   petLayer.call(e.clientX);
 });
 
@@ -1548,6 +1543,7 @@ document.addEventListener('keydown', (e) => {
   } else if (plain && spotify.connected) {
     // Music keys: Space play/pause, Shift+Left/Right previous/next song
     if (e.code === 'Space') {
+      if (document.activeElement?.closest('button, a')) return; // Space presses the focused button
       e.preventDefault();
       if (!e.repeat) npPlay.click();
     } else if (e.shiftKey && e.key === 'ArrowRight') {
