@@ -81,6 +81,7 @@ class Heist extends ClockPrank {
     if (hero) {
       this.lookAt(star, hero);
       hero.say(w, 'aha!');
+      this.snap('The great clock heist');
       star.start('sad');
       yield 0.5;
       star.say(w, 'aww');
@@ -197,6 +198,7 @@ class HideAndSeek extends Game {
     const { w } = this;
     dog.start('bark');
     dog.say(w, 'found you!');
+    this.snap('Hide and seek');
     if (p.kind === 'mole') yield* this.act(p, 'digup', 0.6);
     p.wear = null;
     this.lookAt(p, dog);
@@ -250,7 +252,10 @@ class Trampoline extends Game {
       slime.squash = 0.4;
       w.dust(slime, 2);
       yield 0.07;
-      if (height === 120 || height === 34) p.say(w, 'wheee!');
+      if (height === 120 || height === 34) {
+        p.say(w, 'wheee!');
+        this.snap('Trampoline');
+      }
       yield* this.arc(p, slime.x, top, height, 2 * Math.sqrt((2 * height) / 900));
     }
     slime.squash = 0.4;
@@ -289,6 +294,7 @@ class GroupHug extends Game {
     yield line.map(come);
     octo.start('hug');
     octo.say(w, 'group hug!', '#ffb3d1');
+    this.snap('Group hug');
     line.forEach((p) => p.start('happy'));
     for (let i = 0; i < 4; i++) {
       this.members.forEach((p) => this.hearts(p, 1));
@@ -347,6 +353,7 @@ class Web extends Game {
       return t > 6.4;
     };
     this.remark(spider, 'home sweet web', inward);
+    this.snap('Home sweet web');
     yield 2.4;
     yield* this.glide(spider, () => ({ x: clamp(spider.x, w.minX, w.maxX), y: w.screenY(0, spider.lane) }), 200, 'thread');
   }
@@ -388,6 +395,7 @@ class Hang extends Game {
       sloth.slope = Math.PI;
     };
     hang();
+    this.snap('Just hanging around');
     const until = this.age + rand(12, 20);
     let snore = this.age + 1.5;
     yield () => {
@@ -466,6 +474,7 @@ class WrongTurn extends Game {
     const away = this.openSide(sleeper.x);
     sleeper.jump(away * 74 * w.size, 52);
     sleeper.say(w, '!?');
+    this.snap('Wrong turn');
     w.mound(mole);
     yield* this.act(mole, 'digup', 0.5);
     mole.start('idle');
@@ -481,4 +490,165 @@ class WrongTurn extends Game {
   }
 }
 
-export const GAMES = { heist: Heist, seek: HideAndSeek, trampoline: Trampoline, hug: GroupHug, web: Web, hang: Hang, plug: PlugIn, wrong: WrongTurn };
+// ---------- Knock knock ----------
+// The woodpecker tries out the clock and the music player
+class Knock extends Game {
+  static needs = ['woodpecker'];
+
+  static cast(p, w, page) {
+    return page.player() || page.clock() ? [p] : null;
+  }
+
+  *play() {
+    const { star: bird, w, page } = this;
+    const player = !!page.player();
+    const reach = 32 * w.size; // from its feet to the tip of the beak
+    const spot = () => {
+      if (player) return page.player() && { x: page.player().x + page.player().w + reach, y: page.player().y + page.player().h * 0.9 };
+      const c = page.clock();
+      return c && { x: c.digit.x + c.digit.w / 2 + reach, y: Math.max(c.digit.y + c.digit.h * 0.6, 66 * w.size + 8) }; // its head stays on the screen
+    };
+    yield* this.glide(bird, spot, 260, 'wing', 0);
+    if (!spot()) return;
+    bird.face = -1;
+    bird.start('perch');
+    this.snap('Knock knock');
+    for (let i = 0; i < 4; i++) {
+      this.remark(bird, 'tok tok', 1);
+      yield 1.5;
+      if (!spot()) return;
+    }
+    this.remark(bird, 'nobody home', 1);
+    bird.start('perch', { tx: null });
+    yield 0.8;
+    yield* this.glide(bird, () => ({ x: clamp(bird.x + 160, w.minX, w.maxX), y: w.screenY(0, bird.lane) }), 220, 'wing');
+  }
+}
+
+// ---------- Tell one pigeon, tell them all ----------
+class Flock extends Game {
+  static needs = ['pigeon'];
+
+  static cast(p, w, page, others) {
+    const dog = others.find((o) => o.kind === 'dog');
+    return dog ? [p, dog] : [p];
+  }
+
+  *play() {
+    const { star, w } = this;
+    const dog = this.members[1];
+    const x = clamp(star.x, w.minX + 200, Math.max(w.minX + 200, w.maxX - 200));
+    yield* this.travel(star, x, 60);
+    star.say(w, 'crumbs! coo!', '#ffd166');
+    [-60, 10, 70].forEach((d) => this.prop({ type: 'item', item: 'crumbs', x: x + d * w.size, z: 0, lane: star.lane }));
+    star.start('peck');
+    yield 0.6;
+    const flock = [];
+    for (let i = 0; i < 5; i++) {
+      const side = i % 2 ? 1 : -1;
+      this.prop({ type: 'bird', act: 'wing', gait: 0, t: rand(0, 5), face: -side, x: x + side * (420 + i * 60), z: 380 + i * 40, lane: (i * 7) % 30 });
+      const o = this.props[this.props.length - 1];
+      if (o.type === 'bird') flock.push({ o, to: clamp(x + (i - 2) * 48 * w.size + 12, w.minX, w.maxX), delay: i * 0.25 });
+    }
+    yield flock.map(({ o, to, delay }) => this.fly(o, to, 0, 1.5, delay));
+    flock.forEach(({ o }) => (o.act = 'peck'));
+    this.snap('Pigeon party');
+    yield 3.6;
+    if (dog) {
+      const side = dog.x > x ? 1 : -1;
+      yield* this.hurry(dog, x + side * 170 * w.size);
+      dog.start('bark');
+      dog.say(w, 'WOOF!', '#ffd166');
+      yield 0.25;
+    } else star.say(w, 'all gone');
+    yield [...flock.map(({ o }, i) => this.fly(o, o.x + (i % 2 ? 1 : -1) * rand(300, 600), w.H + 80, 1.7, i * 0.06)), this.stay(star, dog)];
+    if (dog) yield [this.act(dog, 'happy', 1.2, 'hehe'), this.act(star, 'hmph', 1.2, 'hmph')];
+    else yield* this.act(star, 'happy', 1);
+  }
+
+  *stay(star, dog) {
+    if (dog) yield* this.wingOver(star, star.x + this.openSide(star.x) * 140, 90);
+    else yield 1;
+  }
+
+  // A visitor is only a drawing: moved from here to there
+  *fly(o, x, z, time, delay) {
+    yield delay;
+    const from = { x: o.x, z: o.z };
+    const start = this.age;
+    o.act = 'wing';
+    o.face = x > o.x ? 1 : -1;
+    yield () => {
+      const k = Math.min(1, (this.age - start) / time);
+      o.x = from.x + (x - from.x) * k;
+      o.z = from.z + (z - from.z) * (z > from.z ? k * k : 1 - (1 - k) ** 2);
+      return k === 1;
+    };
+    o.act = 'idle';
+  }
+}
+
+// ---------- Eagle airlines ----------
+const LIGHT = new Set(['mole', 'slime', 'frog', 'bunny', 'duck', 'turtle', 'spider', 'cat', 'chameleon', 'penguin', 'raccoon', 'sloth', 'octopus', 'pigeon']);
+
+class Ride extends Game {
+  static needs = ['eagle'];
+
+  static cast(p, w, page, others) {
+    const guest = nearest(p, others.filter(near(p, 1200, (o) => LIGHT.has(o.kind))))[0];
+    return guest ? [p, guest] : null;
+  }
+
+  *play() {
+    const { w, members } = this;
+    const [eagle, guest] = members;
+    const grip = 40 * w.size; // from its feet down to the feet of whoever it carries
+    guest.start('idle');
+    yield* this.glide(eagle, () => ({ x: guest.x + 60, y: w.screenY(20, eagle.lane) }), 330, 'hover');
+    this.lookAt(eagle, guest);
+    this.lookAt(guest, eagle);
+    eagle.say(w, 'need a lift?');
+    yield 1;
+    yield* this.act(guest, 'happy', 0.9, 'yes!');
+    eagle.laneTo = guest.lane;
+    yield* this.glide(eagle, () => ({ x: guest.x, y: w.screenY(grip, eagle.lane) }), 130, 'hover');
+    const dir = this.openSide(guest.x);
+    const from = guest.x;
+    const to = clamp(from + dir * rand(520, 900), w.minX + 20, w.maxX - 20);
+    const top = Math.min(330, w.H * 0.35);
+    const time = 6.5;
+    const start = this.age;
+    let called = false;
+    eagle.start('run');
+    guest.start('float');
+    guest.say(w, 'wheee!');
+    yield () => {
+      const k = Math.min(1, (this.age - start) / time);
+      const x = from + (to - from) * (k - Math.sin(2 * Math.PI * k) / (2 * Math.PI));
+      const z = top * Math.sin(Math.PI * k) ** 1.4;
+      [eagle, guest].forEach((p) => {
+        p.x = x;
+        p.vx = 0;
+        p.face = dir;
+      });
+      guest.z = z;
+      guest.lane = eagle.lane;
+      eagle.z = z + grip;
+      if (k > 0.45 && !called) {
+        called = true;
+        this.snap('Eagle airlines');
+        guest.say(w, 'I can see my house!');
+      }
+      return k === 1;
+    };
+    guest.z = 0;
+    w.dust(guest, 5);
+    guest.start('happy');
+    guest.say(w, 'again!');
+    this.hearts(guest, 3);
+    w.friends.add(eagle.kind, guest.kind, 2);
+    yield* this.act(eagle, 'happy', 1.4, 'screee!');
+  }
+}
+
+export const GAMES = { heist: Heist, seek: HideAndSeek, trampoline: Trampoline, hug: GroupHug, web: Web, hang: Hang, plug: PlugIn, wrong: WrongTurn, knock: Knock, flock: Flock, ride: Ride };

@@ -12,7 +12,7 @@ const world=(list,{size='s',music=false,lo=0,hi=0,canvas=null}={})=>{
  if(hi){const S=L.sampleScene.bind(L);L.sampleScene=()=>{S();L.world.minX=lo;L.world.maxX=hi}}
  L.lift=music?75:0;L.sampleScene();L.configure({on:false,list,size});L.on=true;L.sampleScene();land(L);L.matchmaker.nextAt=1e9;return [L,st]};
 const alone=L=>{L.matchmaker.nextAt=1e9;L.secrets.quiet=0};
-const settle=(L,bad,tag)=>{run(L,14,()=>alone(L));for(const p of L.pets)if(p.meeting||p.frozen||!isFinite(p.x+p.z)||(!p.flies&&!p.air&&p.act!=='thread'&&p.z!==0)||p.x<L.world.minX-25||p.x>L.world.maxX+25)bad.push([tag,p.kind,p.act,p.x|0,p.z|0])};
+const settle=(L,bad,tag)=>{run(L,14,()=>alone(L));for(const p of L.pets)if(p.meeting||p.frozen||!isFinite(p.x+p.z)||(!p.flies&&!p.air&&!p.aloft&&p.z!==0)||(!p.aloft&&(p.x<L.world.minX-25||p.x>L.world.maxX+25)))bad.push([tag,p.kind,p.act,p.x|0,p.z|0])};
 const G=[['cat','dog'],['turtle','frog','bunny'],['dragon','ghost'],['cat'],['ghost'],IDS,IDS.slice(0,7)];
 `;
 
@@ -57,7 +57,7 @@ const out={bad:[]};for(const list of [['cat'],['cat','dog','dino'],IDS]){const [
  out[list.length]={weak,present,count,first:first|0,names:[...names].join()}}
 {const [L]=world(IDS);const S=L.sampleScene;L.getScene=()=>({secrets:false});let n=0;run(L,600,()=>{if(L.secrets.show)n++});out.off=n}
 out.bad=out.bad.slice(0,5);return out`);
-check('only when the user is away, and not all night', !away.bad.length && [1, 3, 20].every((n) => away[n].present === 0 && away[n].first >= 40 && away[n].first < 100 && away[n].weak === 0 && away[n].count >= 10 && away[n].count < 70) && away.off === 0, away);
+check('only when the user is away, and not all night', !away.bad.length && [1, 3, 24].every((n) => away[n].present === 0 && away[n].first >= 40 && away[n].first < 100 && away[n].weak === 0 && away[n].count >= 10 && away[n].count < 70) && away.off === 0, away);
 
 const back = await ev(`${FAKE}
 const bad=[];let staged=0;const x={};for(let r=0;r<80;r++){const [L]=world(G[[0,1,5,6][r%4]]);L.secrets.on=true;run(L,3);const t=performance.now();L.welcomeBack(r%8===7?20:300);x.ms=Math.max(x.ms||0,performance.now()-t|0);const S=L.secrets.show;

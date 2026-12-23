@@ -128,6 +128,28 @@ export const SOCIAL = {
       yield* m.act(p, 'happy', 1.5, 'like you!');
     }
   },
+  crow: {
+    nature: 'proud', walk: 54, run: 170, rest: 'idle',
+    *hello(p, m) { yield* m.act(p, 'caw', 0.9, 'caw!'); },
+    *showOff(p, m) {
+      p.carry = 'coin'; // look what I found
+      yield* m.act(p, 'happy', 1.6, 'shiny!', '#ffd166');
+      p.carry = null;
+    }
+  },
+  woodpecker: {
+    nature: 'playful', walk: 56, run: 170, rest: 'idle',
+    *hello(p, m) { yield* m.act(p, 'peck', 1, 'tok tok!'); }
+  },
+  pigeon: {
+    nature: 'calm', walk: 48, run: 130, rest: 'peck',
+    *hello(p, m) { yield* m.act(p, 'caw', 1, 'coo!'); }
+  },
+  eagle: {
+    nature: 'proud', walk: 150, run: 260, height: 14, rest: 'idle',
+    *hello(p, m) { yield* m.act(p, 'caw', 1, 'screee'); },
+    *showOff(p, m) { yield* m.act(p, 'happy', 1.6, 'SCREEE!', '#ffd166'); }
+  },
   slime: {
     nature: 'playful', walk: 60, run: 150, hop: true, rest: 'idle',
     *hello(p, m) {
@@ -141,7 +163,8 @@ export const SOCIAL = {
 // Everybody's main colour, for the chameleon
 const COATS = {
   cat: '#f4a24c', dog: '#e6d3b8', dino: '#5fbf63', bunny: '#f3e7dc', fox: '#ee6b2d', panda: '#f0ede6', penguin: '#4a5a8a', duck: '#ffd84a', frog: '#6cc04a', turtle: '#b98149',
-  dragon: '#9b6bdf', ghost: '#e4e0ff', octopus: '#f2748c', raccoon: '#8f96a6', sloth: '#a58362', spider: '#e0343c', mole: '#6f657c', robot: '#c9d3df', slime: '#6fdc8c'
+  dragon: '#9b6bdf', ghost: '#e4e0ff', octopus: '#f2748c', raccoon: '#8f96a6', sloth: '#a58362', spider: '#e0343c', mole: '#6f657c', robot: '#c9d3df', slime: '#6fdc8c',
+  crow: '#4a5278', woodpecker: '#e6303f', pigeon: '#9aa5bd', eagle: '#8a5f40'
 };
 
 const BUSY_OK = new Set(['idle', 'sit', 'walk', 'groom', 'eat', 'freeze', 'flap', 'peck', 'look', 'hover', 'fly', 'follow']);
@@ -271,13 +294,29 @@ export class Gathering {
     p.start('idle');
   }
 
+  // Over the heads of the others, for birds that otherwise walk
+  *wingOver(p, x, height) {
+    const { w } = this;
+    const to = clamp(x, w.minX, w.maxX);
+    p.start('wing', { tx: (p.x + to) / 2, tz: height, speed: 220 });
+    yield () => p.act !== 'wing';
+    p.start('wing', { tx: to, tz: 0, speed: 200 });
+    yield () => p.act !== 'wing';
+    p.start('idle');
+  }
+
+  // This is one for the album
+  snap(label) {
+    this.w.snap(label, this.members);
+  }
+
   lookAt(p, other) {
     p.face = other.x >= p.x ? 1 : -1;
   }
 
   // Sit or stand the way this pet likes to
   settle(p) {
-    p.start(SOCIAL[p.kind].rest, p.flies ? { tx: p.x, tz: p.kind === 'dragon' ? 0 : 8 } : {});
+    p.start(SOCIAL[p.kind].rest, p.flies ? { tx: p.x, tz: p.kind === 'ghost' ? 8 : 0 } : {});
   }
 
   // Something that stays on the ground until the meeting ends
@@ -381,6 +420,7 @@ export class Meeting extends Gathering {
       vz: 10,
       max: 2.6
     });
+    this.snap(level === 2 ? 'Best friends' : 'New friends');
     yield [this.act(a, 'happy', 2), this.act(b, 'happy', 2)];
   }
 
@@ -601,6 +641,10 @@ export class DanceParty extends Gathering {
     [...this.parts.values()].forEach((s) => s.step(dt));
     // Only counts pets that are still here
     if (this.startAt === null && this.members.every((p) => this.ready.has(p))) this.startAt = this.age;
+    if (this.time() > 2.5 && !this.snapped) {
+      this.snapped = true;
+      this.snap('Dance party');
+    }
     const going = this.members.some((p) => !this.parts.get(p).done);
     return this.members.length >= 2 && going && this.age < 45;
   }

@@ -12,11 +12,11 @@ const world=(list,{size='s',music=false,canvas=null,clock=true}={})=>{
  const L=new PetLayer(canvas||document.createElement('canvas'),()=>({play:true,tint:'#3f8f5a',minX:st.music?356:0,lift:st.music?75:0}),undefined,page);
  L.lift=st.music?75:0;L.sampleScene();L.configure({on:false,list,size});L.on=true;L.sampleScene();land(L);L.matchmaker.nextAt=1e9;L.playground.nextAt=1e9;return [L,st]};
 const still=L=>{L.matchmaker.nextAt=1e9;L.playground.nextAt=1e9};
-const settle=(L,st,bad,tag)=>{run(L,14,()=>still(L));for(const p of L.pets)if(p.meeting||!isFinite(p.x+p.z)||(!p.flies&&!p.air&&p.act!=='thread'&&p.z!==0)||p.x<L.world.minX-25||p.x>L.world.maxX+25||p.passThrough||p.cord||p.as)bad.push([tag,p.kind,p.act,p.x|0,p.z|0]);if(st.lent||L.particles.some(o=>o.type==='digit'))bad.push([tag,'digit lost'])};
+const settle=(L,st,bad,tag)=>{run(L,14,()=>still(L));for(const p of L.pets)if(p.meeting||!isFinite(p.x+p.z)||(!p.flies&&!p.air&&!p.aloft&&p.z!==0)||(!p.aloft&&(p.x<L.world.minX-25||p.x>L.world.maxX+25))||p.passThrough||p.cord||p.as)bad.push([tag,p.kind,p.act,p.x|0,p.z|0]);if(st.lent||L.particles.some(o=>o.type==='digit'))bad.push([tag,'digit lost'])};
 // Which pets, and what to prepare, for each game
 const GAMES={heist:[['raccoon','fox','dog','cat'],['raccoon'],['raccoon','duck'],['raccoon','sloth']],seek:[['dog','octopus','mole','ghost','chameleon'],['dog','turtle','slime','cat'],['dog','octopus','bunny']],
- trampoline:[['slime','cat','dog','panda','frog'],['slime','robot'],['slime','sloth','spider','mole']],hug:[['octopus','cat','dog','duck','robot'],['octopus','turtle','slime']],web:[['spider']],hang:[['sloth']],plug:[['robot']],wrong:[['mole','cat']]};
-const ready=(name,L)=>{const p=L.pets[0];if(name==='seek'||name==='trampoline'||name==='hug')L.pets.forEach((o,i)=>{o.x=600+i*130});if(name==='hang')p.x=420+Math.random()*300;if(name==='plug'){p.battery=.3;p.x=700}if(name==='wrong'){p.x=600;L.pets[1].x=1000;L.pets[1].start('sleep',{dur:60})}L.pets.forEach(o=>{if(o.act!=='sleep')o.start(o.flies?'hover':'idle',o.flies?{tx:o.x,tz:o.z}:{})});return p};
+ trampoline:[['slime','cat','dog','panda','frog'],['slime','robot'],['slime','sloth','spider','mole']],hug:[['octopus','cat','dog','duck','robot'],['octopus','turtle','slime']],web:[['spider']],hang:[['sloth']],plug:[['robot']],wrong:[['mole','cat']],knock:[['woodpecker']],flock:[['pigeon','dog'],['pigeon']],ride:[['eagle','mole'],['eagle','cat','turtle']]};
+const ready=(name,L)=>{const p=L.pets[0];if(name==='seek'||name==='trampoline'||name==='hug'||name==='ride')L.pets.forEach((o,i)=>{o.x=600+i*130});if(name==='hang')p.x=420+Math.random()*300;if(name==='plug'){p.battery=.3;p.x=700}if(name==='wrong'){p.x=600;L.pets[1].x=1000;L.pets[1].start('sleep',{dur:60})}L.pets.forEach(o=>{if(o.act!=='sleep')o.start(o.flies?'hover':'idle',o.flies?{tx:o.x,tz:o.z}:{})});return p};
 `;
 
 const games = await ev(`${FAKE}
@@ -26,17 +26,17 @@ for(const name in GAMES)for(const list of GAMES[name])for(const size of ['s','m'
  const note=(k,v)=>{seen[k]=Math.max(seen[k]||0,v)};
  const t=run(L,85,()=>{still(L);if(st.lent)lent+=1/30;for(const o of L.pets){if(!isFinite(o.x+o.z)||o.x<-5||o.x>1925||o.z>1100||o.z<-130)bad.push(['pos',name,o.kind,o.x|0,o.z|0]);
    if(name==='trampoline'&&o!==p)note('bounce',o.z);if(name==='seek'){if(o.act==='camo'&&o.alpha<.5)note('blended',1);if(o.sink===1)note('underground',1)}if(name==='hang'&&o.act==='hang'&&Math.abs(Math.abs(o.off.lean)-Math.PI)<.2)note('upsideDown',1)}
-  for(const k of ['hug','charge'])if(p.act===k)note(k,1);const web=L.particles.find(o=>o.type==='web');if(web)note('web',web.grow);return L.playground.scene===S});
+  for(const k of ['hug','charge'])if(p.act===k)note(k,1);const web=L.particles.find(o=>o.type==='web');if(web)note('web',web.grow);if(name==='knock'&&p.act==='perch'&&p.knock>.5)note('knock',1);if(name==='flock')note('visitors',L.particles.filter(o=>o.type==='bird').length);if(name==='ride')for(const o of L.pets)if(o!==p&&o.act==='float')note('ride',o.z);return L.playground.scene===S});
  took[name]=Math.max(took[name]||0,t);if(t>=78)bad.push(['long',name,list.join(),size]);note('lent',lent);settle(L,st,bad,name)}
 return {bad:bad.slice(0,8),took,seen}`);
 check('every game starts, finishes and leaves nothing behind', !games.bad.length, games);
-check('they do what they promise', ['blended', 'underground', 'upsideDown', 'hug', 'charge', 'web'].every((k) => games.seen[k] === 1) && games.seen.bounce > 110, games.seen);
+check('they do what they promise', ['blended', 'underground', 'upsideDown', 'hug', 'charge', 'web'].every((k) => games.seen[k] === 1) && games.seen.bounce > 110 && games.seen.knock === 1 && games.seen.visitors === 5 && games.seen.ride > 200, games.seen);
 check('a stolen digit is back in time', games.seen.lent < 17, `${games.seen.lent.toFixed(1)} s at most`);
 
 const stop = await ev(`${FAKE}
 const bad=[];let n=0;const names=Object.keys(GAMES);
-for(let r=0;r<480;r++){const name=names[r%8];const list=GAMES[name][0];const [L,st]=world(list,{size:r%3?'s':'l',music:name==='plug'||r%5===0});const S=L.playground.beginNamed(name,ready(name,L),L.pets);if(!S)continue;
- run(L,Math.random()*28,()=>{still(L);return L.playground.scene===S});if(L.playground.scene!==S)continue;n++;const how=(r>>3)%4;
+for(let r=0;r<660;r++){const name=names[r%names.length];const list=GAMES[name][0];const [L,st]=world(list,{size:r%3?'s':'l',music:name==='plug'||r%5===0});const S=L.playground.beginNamed(name,ready(name,L),L.pets);if(!S)continue;
+ run(L,Math.random()*28,()=>{still(L);return L.playground.scene===S});if(L.playground.scene!==S)continue;n++;const how=(r/names.length|0)%4;
  if(how===0)S.members[(r>>5)%S.members.length].cuddle(L.world);if(how===1)L.configure({on:false,list:list.slice(1),size:L.world.size>1?'l':'s'}),L.on=true;if(how===2){st.clockOn=false;st.music=false}if(how===3){L.showMe();L.secrets.stop()}
  run(L,how===2?80:.2,()=>{still(L);return L.playground.scene===S});if(L.playground.scene===S)bad.push(['still on',name,how]);settle(L,st,bad,name+how)}
 return {bad:bad.slice(0,8),n}`);
@@ -55,7 +55,8 @@ const out={};const one=(kind,o)=>{const [L,st]=world([kind],o);const p=L.pets[0]
 for(const size of ['s','m','l'])for(const x of [60,500,960,1500,1860]){const [L,p]=one('spider',{size});p.x=x;p.start('idle');BRAINS.spider.swing(p,L.world);let far=0,words=0,low=1e9,lean=0;let px=p.x,jump=0;run(L,14,()=>{jump=Math.max(jump,Math.abs(p.x-px));px=p.x;far=Math.max(far,Math.abs(p.x-x));if(p.swing){low=Math.min(low,p.z);lean=Math.max(lean,Math.abs(p.off.lean))}if(L.particles.some(o=>o.text==='thwip!'))words=1;return p.act!=='happy'});
  if(p.act!=='happy'||p.z||!words||far<700||low<20||lean<.15||jump>60||p.x<20||p.x>1900)(out.swing??=[]).push([size,x,p.act,p.x|0,p.z|0,far|0,low|0,+lean.toFixed(2),jump|0])}
 {const [L,p]=one('spider');BRAINS.spider.climb(p,L.world,200,4);run(L,2.5);out.flip=Math.abs(p.off.lean)>3;run(L,6,()=>p.z>0);out.upright=Math.abs(p.off.lean)<.1&&p.z===0;
- BRAINS.spider.swing(p,L.world);run(L,2,()=>!(p.swing&&p.t>1));p.cuddle(L.world);run(L,2);out.dropped=p.z===0&&!p.swing}
+ BRAINS.spider.swing(p,L.world);run(L,2,()=>!(p.swing&&p.t>1));p.cuddle(L.world);out.dropped=!p.swing&&run(L,3,()=>p.z>0)<2}
+{const [L,p]=one('spider');let walk=0,web=0;run(L,2400,()=>{if(p.act==='walk')walk++;if(p.act==='thread')web++});out.onFoot=+(walk/web).toFixed(1)}
 {const [L,p]=one('raccoon');let coin=0;run(L,400,()=>{if(p.carry==='coin')coin=1});out.coin=coin}
 return out`);
 check('clicking the slime splits it, then it is whole again', solo.split === 'split' && solo.whole);
@@ -65,6 +66,7 @@ check('the robot recharges, reboots and copies a walk', solo.charge === 'charge'
 check('the mole tunnels out of reach', solo.under && !solo.hitUnderground);
 check('the spider goes up its thread and falls when petted', solo.high && solo.down);
 check('the spider swings across the screen on its web', !solo.swing, solo.swing);
+check('the spider walks much more than it swings and hangs', solo.onFoot > 1.5, solo.onFoot);
 check('it hangs upside down, and lands on its feet when interrupted', solo.flip && solo.upright && solo.dropped, solo);
 check('the raccoon collects shiny things', solo.coin === 1);
 
@@ -77,7 +79,7 @@ check('left alone, they come up with these games themselves', !real.bad.length &
 await load({ petList: ['cat', 'dog'], worldId: 110, pets: false }, 1200);
 const scenes = [
   ['heist', 'heist', "L.playground.scene.carrier===L.pets[0]&&L.pets[0].act==='groom'", 0], ['seek', 'seek', "L.pets[0].act==='stalk'", 0], ['trampoline', 'trampoline', 'L.pets.some(p=>p.z>100)', 0],
-  ['hug', 'hug', "L.pets[0].act==='hug'", 1.2], ['web', 'web', "L.particles.some(o=>o.type==='web'&&o.grow>.8)", 0], ['hang', 'hang', "L.pets[0].act==='hang'", 1.5], ['plug', 'plug', "L.pets[0].cord", 1]
+  ['hug', 'hug', "L.pets[0].act==='hug'", 1.2], ['web', 'web', "L.particles.some(o=>o.type==='web'&&o.grow>.8)", 0], ['hang', 'hang', "L.pets[0].act==='hang'", 1.5], ['plug', 'plug', "L.pets[0].cord", 1], ['knock', 'knock', "L.pets[0].act==='perch'&&L.pets[0].knock>.5", 0], ['flock', 'flock', "L.particles.some(o=>o.type==='bird'&&o.act==='peck')", 0.3], ['ride', 'ride', 'L.pets[1].z>200', 0]
 ];
 for (const [file, name, until, more] of scenes) {
   await ev(`${FAKE}document.getElementById('fake')?.remove();const c=document.createElement('canvas');c.id='fake';c.style.cssText='position:fixed;inset:0;z-index:5';document.body.appendChild(c);
@@ -89,6 +91,6 @@ await ev(`document.getElementById('fake').remove()`);
 await load({ petList: ['octopus', 'raccoon', 'sloth', 'spider', 'mole', 'robot', 'chameleon', 'slime'], petSize: 'm', worldId: 110 }, 3500);
 await ev(`document.getElementById('sidebar-toggle').click();document.getElementById('tab-settings').click();document.getElementById('pet-grid').scrollIntoView({block:'center'})`);
 await sleep(700);
-check('all twenty are in Settings', (await ev(`return document.querySelectorAll('.pet-btn').length`)) === 20);
+check('all twenty-four are in Settings', (await ev(`return document.querySelectorAll('#pet-grid .pet-btn').length`)) === 24);
 console.log('screenshot:', await shot('new-pets'));
 await done();

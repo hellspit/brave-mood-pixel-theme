@@ -500,6 +500,144 @@ function* octopusAndChameleon(m) {
   return 3;
 }
 
+// Two collectors, one coin
+function* crowAndRaccoon(m) {
+  const { w } = m;
+  const crow = m.pet('crow');
+  const thief = m.pet('raccoon');
+  yield* m.approach();
+  m.faceEachOther();
+  thief.carry = 'coin';
+  thief.start('sit');
+  thief.say(w, 'my coin', '#ffd166');
+  yield 1;
+  crow.say(w, 'ooh...');
+  yield 0.7;
+  let owner = thief;
+  for (let i = 0; i < 3; i++) {
+    const taker = m.other(owner);
+    yield* m.bounce(taker, 16);
+    owner.carry = null;
+    taker.carry = 'coin';
+    taker.say(w, 'mine!');
+    m.w.sparks(taker, 3);
+    owner = taker;
+    yield 0.6;
+  }
+  owner.carry = null; // slips away from both
+  m.prop({ type: 'item', item: 'coin', x: (crow.x + thief.x) / 2, z: 2, lane: crow.lane });
+  yield* m.act(crow, 'idle', 0.6, '...');
+  thief.say(w, 'halves?');
+  yield 1;
+  m.hearts(crow, 2);
+  m.hearts(thief, 2);
+  yield [m.act(crow, 'happy', 1.3, 'halves!'), m.act(thief, 'happy', 1.3)];
+  return 2;
+}
+
+// Somebody is trying to sleep here
+function* woodpeckerAndSloth(m) {
+  const { w } = m;
+  const bird = m.pet('woodpecker');
+  const sloth = m.pet('sloth');
+  sloth.start('sleep');
+  yield* m.travel(bird, sloth.x + (bird.x >= sloth.x ? 1 : -1) * m.gap, 70);
+  m.lookAt(bird, sloth);
+  for (let i = 0; i < 3; i++) {
+    bird.start('peck');
+    bird.say(w, 'tok tok tok');
+    yield 1.1;
+    bird.start('idle');
+    yield 0.6;
+  }
+  sloth.start('sit');
+  yield 1.2;
+  sloth.say(w, '...come in');
+  yield 1.4;
+  yield* m.act(bird, 'happy', 1, 'tik!');
+  sloth.start('sleep');
+  yield 1;
+  m.hearts(bird, 2);
+  yield 0.8;
+  return 2;
+}
+
+// Knock knock on a tin tummy
+function* woodpeckerAndRobot(m) {
+  const { w } = m;
+  const bird = m.pet('woodpecker');
+  const robot = m.pet('robot');
+  yield* m.approach();
+  m.faceEachOther();
+  for (const word of ['clang!', 'clang clang!']) {
+    bird.start('peck');
+    robot.say(w, word, '#5cf2e3');
+    w.sparks(robot, 4);
+    yield 1;
+    bird.start('idle');
+    yield 0.4;
+  }
+  yield* m.act(robot, 'scan', 1.1, 'who is there?', '#5cf2e3');
+  bird.say(w, 'wood.');
+  yield 1;
+  robot.say(w, 'ha. ha. ha.', '#5cf2e3');
+  m.hearts(bird, 2);
+  m.hearts(robot, 2);
+  yield [m.act(robot, 'happy', 1.4), m.act(bird, 'happy', 1.4)];
+  return 3;
+}
+
+// The dog never catches it. That is the game
+function* pigeonAndDog(m) {
+  const { w } = m;
+  const pigeon = m.pet('pigeon');
+  const dog = m.pet('dog');
+  yield* m.approach();
+  m.faceEachOther();
+  dog.say(w, 'woof!');
+  for (let i = 0; i < 2; i++) {
+    dog.start('stalk');
+    yield 0.7;
+    const to = clamp(pigeon.x + m.openSide(pigeon.x) * 240, w.minX, w.maxX);
+    yield [m.wingOver(pigeon, to, 110), m.travel(dog, to, 200, 'run')];
+    m.faceEachOther();
+    pigeon.say(w, i ? 'coo hoo!' : 'coo?');
+  }
+  yield 0.5;
+  dog.start('sit');
+  dog.say(w, 'phew');
+  yield 0.8;
+  yield* m.wingOver(pigeon, dog.x + (pigeon.x >= dog.x ? 1 : -1) * m.gap, 40);
+  m.faceEachOther();
+  m.hearts(pigeon, 2);
+  m.hearts(dog, 2);
+  yield [m.act(dog, 'happy', 1.3), m.act(pigeon, 'happy', 1.3)];
+  return 3;
+}
+
+// Big shadow, small heart
+function* eagleAndPigeon(m) {
+  const { w } = m;
+  const eagle = m.pet('eagle');
+  const pigeon = m.pet('pigeon');
+  m.settle(pigeon);
+  const side = eagle.x >= pigeon.x ? 1 : -1;
+  yield* m.travel(eagle, pigeon.x + side * m.gap, 180);
+  m.faceEachOther();
+  pigeon.say(w, '!!', '#ff9ecb');
+  pigeon.start('freeze');
+  m.settle(eagle);
+  yield 1.4;
+  eagle.say(w, 'do I look big?');
+  yield 1.4;
+  pigeon.start('idle');
+  pigeon.say(w, 'very!');
+  yield 0.9;
+  m.hearts(eagle, 3);
+  yield [m.act(eagle, 'happy', 1.4, 'screee!'), m.act(pigeon, 'flap', 1.4)];
+  return 2;
+}
+
 // The slime likes you so much that it becomes you
 function* slimeMimic(m) {
   const { w } = m;
@@ -555,7 +693,12 @@ const SCENES = {
   [pairKey('mole', 'bunny')]: moleAndBunny,
   [pairKey('robot', 'dino')]: robotAndDino,
   [pairKey('chameleon', 'frog')]: chameleonAndFrog,
-  [pairKey('octopus', 'chameleon')]: octopusAndChameleon
+  [pairKey('octopus', 'chameleon')]: octopusAndChameleon,
+  [pairKey('crow', 'raccoon')]: crowAndRaccoon,
+  [pairKey('woodpecker', 'sloth')]: woodpeckerAndSloth,
+  [pairKey('woodpecker', 'robot')]: woodpeckerAndRobot,
+  [pairKey('pigeon', 'dog')]: pigeonAndDog,
+  [pairKey('eagle', 'pigeon')]: eagleAndPigeon
 };
 
 // The special scene for this pair, or null when they just have ordinary meetings

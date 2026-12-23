@@ -2,6 +2,7 @@
 // snapped to crisp pixels with an outline, so they move smoothly and stay readable at small sizes.
 // Units: 1 = one pet pixel at zoom 1. Feet are at (0, 0), up is negative y, facing right.
 import { hexToRgb, mixHex } from './pixelHelpers.js';
+import { costume } from './petCostumes.js';
 
 export const CELL = { w: 92, h: 80, ox: 46, oy: 70 };
 
@@ -23,6 +24,11 @@ class Brush {
     c.beginPath();
     c.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), rot, 0, TAU);
     c.fill();
+  }
+
+  // Whatever the pet has on its head: every drawing says where that is and half its size
+  wear(x, y, rx, ry) {
+    if (this.costume) this.costume.draw(this, x, y, rx, ry, this.time);
   }
 
   // Thick rounded line through 2 points, or a bend through 3
@@ -90,6 +96,10 @@ const SITTING = new Set(['sit', 'groom', 'eat', 'bark', 'happy', 'swat', 'sad'])
 // Shared four-legged body. `s` gives proportions and the species' own head, tail and markings.
 function quad(b, p, s) {
   const { L, R, leg, legW, col } = s;
+  const head = (x, y, pose) => {
+    s.head(b, x, y, pose);
+    b.wear(x + 0.6, y, s.headR, s.headR * 0.84);
+  };
   const near = col.leg || col.body;
   const far = darker(near, 0.28);
   const foot = col.foot || near;
@@ -99,7 +109,7 @@ function quad(b, p, s) {
     b.el(-1, -R * 0.85 - br / 2, L + 1, R * 0.9 + br, col.body);
     if (s.marks) s.marks(b, -1, -R * 0.85, 'sleep');
     s.tail(b, -L + 1, -3, p, 'sleep');
-    s.head(b, L * 0.62, -s.headR * 0.8, { ...p, eye: 'closed' });
+    head(L * 0.62, -s.headR * 0.8, { ...p, eye: 'closed' });
     return;
   }
 
@@ -122,7 +132,7 @@ function quad(b, p, s) {
       b.line([3, -1.2, 4.2, -1.2], legW, foot);
     }
     const nod = (p.nod || 0) + (p.act === 'groom' ? 1.5 + Math.sin(p.t * 9) : p.act === 'eat' ? Math.sin(p.t * 8) * 0.6 : p.act === 'sad' ? 3.5 : 0);
-    s.head(b, 3.5, -R * 2 - s.headR * 0.95 - 2 + nod, p);
+    head(3.5, -R * 2 - s.headR * 0.95 - 2 + nod, p);
     return;
   }
 
@@ -156,7 +166,7 @@ function quad(b, p, s) {
     drawLeg(-L * 0.6, 0, near, foot);
     drawLeg(L * 0.5, Math.PI, near, foot);
     const reach = p.act === 'stalk' ? 3 : 0;
-    s.head(b, L * 0.78 + reach, by - s.headR * 0.85 + reach * 1.2 + (p.nod || 0), p);
+    head(L * 0.78 + reach, by - s.headR * 0.85 + reach * 1.2 + (p.nod || 0), p);
   });
 }
 
@@ -358,6 +368,7 @@ function bunny(b, p) {
     eye(b, hx + 1, hy - 1, p);
     b.dot(hx + 5, hy + 1, 2, 1, '#f0788c');
     b.el(hx - 1.2, hy + 2.6, 1.5, 1, C.pink);
+    b.wear(hx, hy, 6.4, 5.8);
     if (eating) {
       b.poly([hx + 4, hy + 4, hx + 13, hy + 2, hx + 5, hy + 7], '#ff8a3c');
       b.line([hx + 13, hy + 2, hx + 16, hy], 1.6, '#63b04a');
@@ -375,6 +386,7 @@ function dino(b, p) {
     b.el(-2, -6 - br / 2, 11, 6.4 + br, C.body);
     b.el(11, -5, 7, 4.8, C.body);
     eye(b, 11, -6, { eye: 'closed' });
+    b.wear(11, -5, 7, 4.8);
     return;
   }
   const moving = MOVING.has(p.act);
@@ -409,6 +421,7 @@ function dino(b, p) {
     b.dot(13, hy - 1, 1, 1, C.dark);
     const arm = roar ? -3 : Math.sin(p.t * 4) * 0.8;
     b.line([5, -8, 9.5, -7 + arm], 2.4, C.dark);
+    b.wear(4.4, hy, 7.6, 6.4);
   });
   legAt(-2, 0, C.body);
 }
@@ -429,6 +442,7 @@ function penguin(b, p) {
     b.el(14, -6.6, 3.8, 3.8, C.light);
     eye(b, 13, -8, { eye: asleep ? 'closed' : 'happy' });
     b.poly([16.6, -7.6, 21, -5.8, 16.6, -4.6], C.beak);
+    b.wear(12, -8, 5.8, 5.6);
     return;
   }
   const moving = MOVING.has(p.act);
@@ -449,6 +463,7 @@ function penguin(b, p) {
     eye(b, 3, -21 + nod, p);
     b.poly([6.2, -20.4 + nod, 11.6, -18.6 + nod, 6.2, -17 + nod], C.beak);
     b.at(-5.8, -15, -flap, () => b.el(0, 5.4, 2.4, 6, darker(C.body, 0.12)));
+    b.wear(1, -20.6 + nod, 7, 6.2);
   });
 }
 
@@ -484,6 +499,7 @@ function duck(b, p) {
     const flapping = p.air || p.act === 'flap' || p.act === 'happy';
     const a = flapping ? Math.sin(p.t * 26) * 0.9 + 0.5 : 0.15;
     b.at(1, -11, a, () => b.el(-4.6, 1, 6, 3.4, C.dark, -0.1));
+    b.wear(hx, hy, 6, 5.6);
   });
 }
 
@@ -501,6 +517,7 @@ function frog(b, p) {
       b.el(8, -5, 2.8, 2.8, C.body);
       eye(b, 3, -6, p);
       eye(b, 8, -6, p);
+      b.wear(5, -5, 6.4, 4);
     });
     return;
   }
@@ -518,6 +535,7 @@ function frog(b, p) {
   b.line([2, -7.4, 5, -6, 9, -7.6], 1, C.dark);
   b.dot(-5, -9, 2, 1, C.dark);
   b.dot(-2, -11, 2, 1, C.dark);
+  b.wear(4.2, -11.4, 6.6, 4.6);
   if (p.act === 'tongue') {
     const k = Math.sin(Math.min(1, p.t / 0.5) * Math.PI);
     if (k > 0.05) {
@@ -545,6 +563,7 @@ function turtle(b, p) {
     b.el(hx + 1, hy, 5, 4.4, C.skin);
     eye(b, hx + 2, hy - 1, p);
     b.el(hx + 0.6, hy + 1.8, 1.2, 0.8, '#ff9c8a');
+    if (out > 0.7) b.wear(hx + 1, hy, 5, 4.4);
   }
   const drop = hidden ? 2.4 * (1 - out) : 0;
   const c = b.ctx;
@@ -578,6 +597,7 @@ function dragon(b, p) {
     b.line([9, -10, 6, -14], 2, C.horn);
     b.el(10, -5.6, 7, 4.8, C.body);
     eye(b, 10, -6, { eye: 'closed' });
+    b.wear(10, -5.6, 7, 4.8);
     return;
   }
   const flap = Math.sin(p.t * (p.act === 'run' ? 16 : 11));
@@ -602,6 +622,7 @@ function dragon(b, p) {
   eye(b, hx + 2, hy - 1, p);
   b.dot(hx + 8, hy, 1, 1, darker(C.body, 0.5));
   b.el(hx + 0.4, hy + 3, 1.6, 1, '#ff9ecb');
+  b.wear(hx, hy, 7, 6);
 }
 
 // ---------- Ghost (floats) ----------
@@ -635,6 +656,7 @@ function ghost(b, p) {
   b.el(8, -11.4, 1.4, 1, '#ffb3d1');
   if (p.act === 'boo' || p.mouth) b.el(3.6, -10, 2, 2.6, C.ink);
   else if (p.eye !== 'closed') b.dot(3, -12, 2, 1, C.ink);
+  b.wear(1, -16.4, 8, 7);
 }
 
 // ---------- Raccoon: masked, with a ringed tail ----------
@@ -745,6 +767,7 @@ function octopus(b, p) {
   b.el(-3.4, h + 5.4, 1.4, 0.9, light);
   b.el(6.4, h + 5.4, 1.2, 0.9, light);
   b.dot(1, h + 5, p.mouth ? 2 : 1, p.mouth ? 2 : 1, dark);
+  b.wear(0.6, h, 9, 8.4);
 }
 
 // ---------- Spider: round, fuzzy and harmless ----------
@@ -787,6 +810,124 @@ function spider(b, p) {
     lens(x, side, 1.1, C.mark);
     lens(x, side, 0, '#ffffff');
   }
+  b.wear(2.8, ey, 7, 6.2);
+}
+
+// ---------- Birds: one body, four characters ----------
+// s: body, dark (wing), belly, leg, R (size), beat (how fast it flaps), tail and head of its own
+function bird(b, p, s) {
+  const sleeping = p.act === 'sleep';
+  const cling = p.act === 'perch';
+  const gliding = p.act === 'run' && s.glides;
+  const flying = !sleeping && (p.act === 'wing' || p.air || gliding || (s.glides && !p.low));
+  const moving = MOVING.has(p.act) && !flying;
+  const step = moving ? Math.sin(p.gait) : 0;
+  const peck = p.act === 'peck' ? Math.max(0, Math.sin(p.t * 9)) : 0;
+  const knock = p.knock || 0;
+  const y = sleeping ? -s.R + 0.6 : -s.R - 5;
+  if (!sleeping && !cling) {
+    [[-1.5, step], [2.5, -step]].forEach(([x, k]) => {
+      const fx = flying ? x - 4 : x + k * 2.4;
+      const fy = flying ? y + s.R + 1.6 : -1 - Math.max(0, k) * 2;
+      b.line([x, y + s.R - 1, fx, fy], 1.6, s.leg);
+      b.line([fx, fy, fx + 2.6, fy + (flying ? 1 : 0)], 1.6, s.leg);
+    });
+  }
+  const wide = s.span || 1;
+  const wing = (x, color, late) => {
+    const k = gliding ? 0.5 + Math.sin(p.t * 2 + late) * 0.14 : Math.sin(p.t * s.beat + late);
+    b.poly([x + 3, y - 2, x - 1, y - 7 - k * 9 * wide, x - 9 * wide, y - 8 - k * 13 * wide, x - 13 * wide, y - 3 - k * 9 * wide, x - 7, y + 2], color);
+  };
+  const body = () => {
+    if (flying) wing(3, darker(s.dark, 0.25), 0.3);
+    s.tail(b, -s.R - 1, y + 1, p);
+    b.el(0, y, s.R + 1.8, s.R, s.body, flying ? 0 : -0.22);
+    if (s.belly) b.el(2.6, y + 1.8, s.R - 1, s.R - 2.2, s.belly, -0.2);
+    const bob = moving && s.struts ? Math.sin(p.gait * 2) * 2 : 0;
+    const hx = (sleeping ? s.R - 1 : s.R + 0.6) + bob + peck * 4 + knock * 3.4;
+    const hy = y - (sleeping ? 3 : s.R + 1.6) + peck * (s.R + 7) + (p.nod || 0);
+    b.line([s.R * 0.4, y - 1, hx - 0.6, hy + 1.6], s.R * 0.95, s.neck || s.body);
+    s.head(b, hx, hy, p);
+    if (flying) wing(-1, s.dark, 0);
+    else {
+      const lift = p.act === 'happy' || p.act === 'flap' ? 0.5 + Math.sin(p.t * 24) * 0.6 : 0;
+      b.at(1.6, y - 2, lift, () => {
+        b.el(-4.4, 1.6, s.R * 0.95, s.R * 0.56, s.dark, -0.16);
+        if (s.bars) [-6.4, -3.4].forEach((x) => b.line([x, 0.4, x - 1, 3.4], 1.2, s.bars));
+      });
+    }
+    b.wear(hx, hy, s.headR, s.headR * 0.92);
+  };
+  if (cling) b.at(0, y, -1.02, () => b.at(0, -y, 0, body)); // upright against a wall
+  else body();
+}
+
+const beakShape = (b, x, y, len, thick, color, open, hook = 0) => {
+  if (open) b.poly([x, y + 0.6, x + len * 0.8, y + thick + 1.4, x, y + thick + 0.8], darker(color, 0.2));
+  b.poly([x, y - thick, x + len, y + hook, x + len - 0.4, y + hook + 0.8, x, y + thick * 0.8], color);
+};
+
+function crow(b, p) {
+  const C = { body: '#39405e', dark: '#262b45', leg: '#7d839b', beak: '#8a90a8' };
+  bird(b, p, {
+    ...C, R: 7, headR: 5.8, beat: 17,
+    tail: (b2, x, y) => b2.poly([x + 5, y - 3, x - 8, y + 1, x - 7, y + 4.4, x + 5, y + 3], C.dark),
+    head(b2, x, y, p2) {
+      b2.el(x, y, 5.8, 5.4, C.body);
+      b2.el(x - 2, y - 3, 2.4, 1, '#6671a3', -0.4); // that blue shine
+      beakShape(b2, x + 4, y + 0.8, 8.4, 2.2, C.beak, p2.mouth);
+      eye(b2, x + 2, y - 1, p2, p2.eye === 'open' ? '#0f1222' : '#aeb6d6');
+    }
+  });
+}
+
+function woodpecker(b, p) {
+  const C = { body: '#f3efe6', dark: '#2a2c3c', belly: '#ffffff', leg: '#8a8076', beak: '#9aa0b0', red: '#e6303f' };
+  bird(b, p, {
+    ...C, R: 6.4, headR: 5.4, beat: 20, bars: '#ffffff',
+    tail: (b2, x, y) => b2.poly([x + 5, y - 2.6, x - 8, y + 2.4, x - 6, y + 4.6, x + 5, y + 2.6], C.dark),
+    head(b2, x, y, p2) {
+      b2.poly([x - 5.4, y + 1, x - 9, y - 5.4, x - 3, y - 6.6, x + 3.4, y - 5], C.red); // crest
+      b2.el(x, y, 5.4, 5, C.body);
+      b2.el(x - 0.6, y - 3.2, 4.8, 2.4, C.red);
+      b2.line([x - 4, y + 2, x + 3, y + 2.4], 1.7, C.dark);
+      beakShape(b2, x + 4, y + 0.6, 9.6, 1.5, C.beak, p2.mouth);
+      eye(b2, x + 2, y - 1, p2);
+    }
+  });
+}
+
+function pigeon(b, p) {
+  const C = { body: '#9aa5bd', dark: '#76819c', belly: '#b9c3d6', neck: '#4f9a86', leg: '#f2788c', beak: '#4a4f60' };
+  bird(b, p, {
+    ...C, R: 7.4, headR: 5, beat: 19, bars: '#454c63', struts: true,
+    tail: (b2, x, y) => b2.poly([x + 5, y - 3, x - 7, y, x - 7, y + 3.6, x + 5, y + 3], C.dark),
+    head(b2, x, y, p2) {
+      b2.el(x - 1.6, y + 5, 4, 2.4, '#a874b8', -0.3); // shimmering collar
+      b2.el(x, y, 5, 4.8, '#7d89a6');
+      beakShape(b2, x + 3.8, y + 1, 5, 1.4, C.beak, p2.mouth);
+      b2.dot(x + 4, y - 1, 2, 1, '#ffffff');
+      if (p2.eye === 'open') {
+        b2.el(x + 1.6, y - 0.6, 2, 2, '#ff9a3d');
+        b2.dot(x + 1, y - 1, 1, 1, INK);
+      } else eye(b2, x + 1, y - 1, p2);
+    }
+  });
+}
+
+function eagle(b, p) {
+  const C = { body: '#7a5236', dark: '#5a3a26', leg: '#ffc23c', beak: '#ffc23c', white: '#fdf8ec' };
+  bird(b, p, {
+    ...C, R: 8, headR: 6, beat: 9, span: 1.3, glides: true, neck: C.white,
+    tail: (b2, x, y) => b2.poly([x + 6, y - 3.4, x - 8, y - 2, x - 9, y + 3.6, x + 6, y + 3.4], C.white),
+    head(b2, x, y, p2) {
+      b2.poly([x - 5, y + 3, x - 8, y - 1, x - 3, y - 4], C.white); // ruffled at the back
+      b2.el(x, y, 6, 5.6, C.white);
+      beakShape(b2, x + 4, y + 0.2, 7, 2.6, C.beak, p2.mouth, 2.6);
+      eye(b2, x + 2, y - 1, p2);
+      if (p2.eye === 'open') b2.line([x, y - 3.4, x + 5, y - 1.8], 1.2, C.dark); // stern
+    }
+  });
 }
 
 // ---------- Mole: miner's helmet, enormous paws ----------
@@ -811,9 +952,12 @@ function mole(b, p) {
   if (p.eye === 'open') b.dot(hx + 3, hy - 1, 2, 2, INK);
   else eye(b, hx + 3, hy - 1, p);
   b.line([hx + 4, hy + 2.4, hx + 1, hy + 3.4], 0.8, C.dark); // whisker
-  b.el(hx - 1.4, hy - 4, 6.4, 4, C.hat);
-  b.line([hx - 7, hy - 2.8, hx + 5.6, hy - 3.6], 1.8, darker(C.hat, 0.2));
-  b.el(hx + 3, hy - 5.4, 2, 2, '#fffbe0');
+  if (b.costume) b.wear(hx - 0.6, hy - 0.4, 6.6, 5.8);
+  else {
+    b.el(hx - 1.4, hy - 4, 6.4, 4, C.hat);
+    b.line([hx - 7, hy - 2.8, hx + 5.6, hy - 3.6], 1.8, darker(C.hat, 0.2));
+    b.el(hx + 3, hy - 5.4, 2, 2, '#fffbe0');
+  }
   const px = 7 + g * 3;
   const py = digging ? y - 4 + paw : -2.4 + paw;
   b.line([3, y + 3, px, py], 4.4, C.body);
@@ -861,6 +1005,7 @@ function robot(b, p) {
       eye(b, 4, hy + 5, { eye: eyes }, glow);
     }
     if (p.mouth) b.dot(1, hy + 8, 3, 1, glow);
+    b.wear(0.4, hy + 5.6, 8.8, 6.4);
   };
   if (p.act === 'roll') b.at(0, -16, p.gait * 0.55, () => b.at(0, 16, 0, all));
   else all();
@@ -901,6 +1046,7 @@ function chameleon(b, p) {
   b.el(hx + 1, hy - 1.6, 3.4, 3.4, light);
   if (asleep || p.eye !== 'open') eye(b, hx + 1, hy - 2, { eye: p.eye === 'happy' ? 'happy' : 'closed' });
   else b.dot(hx + 1 + Math.round(Math.sin(p.t * 1.3)), hy - 2 + Math.round(Math.cos(p.t * 0.9)), 2, 2, INK); // looks everywhere
+  b.wear(hx, hy - 0.6, 6.6, 5.4);
   if (p.act === 'tongue') {
     const k = Math.sin(Math.min(1, p.t / 0.5) * Math.PI);
     if (k > 0.05) {
@@ -923,6 +1069,7 @@ function slime(b, p) {
     const ey = Math.round(y - h * 1.05);
     eye(b, Math.round(x + 1 * k), ey, p, '#14402a', k > 0.8 ? 3 : 2);
     eye(b, Math.round(x + 6 * k), ey, p, '#14402a', k > 0.8 ? 3 : 2);
+    if (k === 1) b.wear(x + 1.4, y - h, w * 0.76, h);
     if (h > 5) b.dot(x + 3 * k, ey + 3, p.mouth ? 3 : 2, p.mouth ? 2 : 1, '#14402a');
   };
   if (p.act === 'split') {
@@ -961,7 +1108,11 @@ const PET_ART = {
   mole: { draw: mole, outline: '#241f2c' },
   robot: { draw: robot, outline: '#2c3848' },
   chameleon: { draw: chameleon, outline: '#1f4d2c' },
-  slime: { draw: slime, outline: '#1c5c38' }
+  slime: { draw: slime, outline: '#1c5c38' },
+  crow: { draw: crow, outline: '#10121f' },
+  woodpecker: { draw: woodpecker, outline: '#1c1a26' },
+  pigeon: { draw: pigeon, outline: '#2c3245' },
+  eagle: { draw: eagle, outline: '#2e1c12' }
 };
 
 // Draws one pet pose into its own small canvas
@@ -989,6 +1140,8 @@ export class PetSprite {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.setTransform(zoom, 0, 0, zoom, this.ox, this.oy);
+    this.brush.costume = pose.only ? null : costume(pose.outfit);
+    this.brush.time = pose.t || 0;
     // Leaning turns the whole pet around its middle: there is little room below the feet
     if (pose.lean) this.brush.at(0, -MIDDLE, pose.lean, () => this.brush.at(0, MIDDLE, 0, () => art.draw(this.brush, pose)));
     else art.draw(this.brush, pose);

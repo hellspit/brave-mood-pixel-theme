@@ -13,6 +13,8 @@ import { getGenre, styleFor } from './src/genre.js';
 import { PETS, PetLayer, drawPetIcon } from './src/pets.js';
 import { Friendships, LEVELS } from './src/petFriends.js';
 import { STYLES } from './src/petDances.js';
+import { COSTUMES } from './src/petCostumes.js';
+import { Album, ROOM, takePicture } from './src/petAlbum.js';
 
 const canvas = document.getElementById('pixel-canvas');
 const engine = new PixelEngine(canvas);
@@ -481,6 +483,171 @@ function renderPetDance() {
   petDanceInfo.textContent = text;
 }
 
+// ---------- Photo album ----------
+const album = new Album();
+const albumDialog = document.getElementById('album');
+const albumGrid = document.getElementById('album-grid');
+const petName = (id) => PETS.find((p) => p.id === id)?.name || id;
+const photoWho = (photo) => photo.kinds.map(petName).join(', ');
+const photoDay = (photo) => new Date(photo.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+
+petLayer.onMoment = (moment) => {
+  if (!currentSettings || !currentSettings.petPhotos || document.hidden || !album.wants(moment)) return;
+  try {
+    const src = takePicture([canvas, document.getElementById('pets-canvas')], moment.box);
+    album.add({ label: moment.label, kinds: moment.kinds, src });
+  } catch {
+    // no picture this time; the pets carry on
+  }
+};
+album.onChange = renderAlbum;
+album.load();
+
+function renderAlbum() {
+  document.getElementById('btn-album').textContent = album.photos.length ? `Open (${album.photos.length})` : 'Open';
+  if (!albumDialog.open) return;
+  document.getElementById('album-count').textContent = `${album.photos.length} of ${ROOM}. Photos you keep are never replaced by newer ones.`;
+  document.getElementById('album-empty').hidden = album.photos.length > 0;
+  albumGrid.replaceChildren(...album.photos.map(photoCard));
+}
+
+function photoCard(photo) {
+  const card = document.createElement('figure');
+  card.className = `photo${photo.kept ? ' kept' : ''}`;
+  const img = document.createElement('img');
+  img.src = photo.src;
+  img.alt = `${photo.label}: ${photoWho(photo)}`;
+  const text = document.createElement('figcaption');
+  const title = document.createElement('strong');
+  title.textContent = photo.label;
+  const who = document.createElement('span');
+  who.className = 'photo-who';
+  who.textContent = `${photoWho(photo)} \u00b7 ${photoDay(photo)}`;
+  text.append(title, who);
+  const actions = document.createElement('div');
+  actions.className = 'photo-actions';
+  const button = (label, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.addEventListener('click', onClick);
+    actions.appendChild(b);
+    return b;
+  };
+  button(photo.kept ? 'Kept' : 'Keep', () => album.keep(photo.id, !photo.kept)).setAttribute('aria-pressed', String(photo.kept));
+  button('Save', () => savePhoto(photo, img));
+  button('Delete', () => album.remove(photo.id));
+  card.append(img, text, actions);
+  return card;
+}
+
+// Downloads it as a framed picture with its title underneath
+function savePhoto(photo, img) {
+  const c = document.createElement('canvas');
+  const edge = 16;
+  c.width = img.naturalWidth * 2 + edge * 2;
+  c.height = img.naturalHeight * 2 + edge * 2 + 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f7f1e3';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, edge, edge, img.naturalWidth * 2, img.naturalHeight * 2);
+  ctx.fillStyle = '#2b2438';
+  ctx.font = 'bold 24px monospace';
+  ctx.fillText(photo.label, edge + 4, c.height - 46, c.width - edge * 2);
+  ctx.font = '18px monospace';
+  ctx.fillText(`${photoWho(photo)} \u00b7 ${photoDay(photo)}`, edge + 4, c.height - 20, c.width - edge * 2 - 8);
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/png');
+  a.download = `pets-${photo.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.png`;
+  a.click();
+}
+
+document.getElementById('btn-album').addEventListener('click', () => {
+  albumDialog.showModal();
+  renderAlbum();
+});
+document.getElementById('album-close').addEventListener('click', () => albumDialog.close());
+albumDialog.addEventListener('click', (e) => {
+  if (e.target === albumDialog) albumDialog.close(); // outside the pages
+});
+
+// ---------- Wardrobe ----------
+const wardrobePets = document.getElementById('wardrobe-pets');
+const wardrobeCostumes = document.getElementById('wardrobe-costumes');
+const btnDressAll = document.getElementById('btn-dress-all');
+let dressing = null; // the pet in front of the mirror
+let wardrobeShown = ''; // what the buttons were made for
+
+function renderWardrobe() {
+  const { petList = [], petOutfits, pets } = currentSettings;
+  const outfits = petOutfits || {};
+  const list = PETS.filter((p) => petList.includes(p.id));
+  document.getElementById('wardrobe').hidden = !pets || !list.length;
+  if (!list.length) return;
+  if (!list.some((p) => p.id === dressing)) dressing = list[0].id;
+  const shown = JSON.stringify([dressing, petList, outfits]);
+  if (shown === wardrobeShown) return;
+  wardrobeShown = shown;
+  const focus = document.activeElement?.dataset?.wardrobe;
+  wardrobePets.replaceChildren(
+    ...list.map((p) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `mini-btn${p.id === dressing ? ' active' : ''}`;
+      b.dataset.wardrobe = p.id;
+      b.setAttribute('aria-pressed', String(p.id === dressing));
+      b.textContent = outfits[p.id] ? `${p.name} \u2605` : p.name;
+      b.addEventListener('click', () => {
+        dressing = p.id;
+        renderWardrobe();
+      });
+      return b;
+    })
+  );
+  const worn = outfits[dressing] || null;
+  wardrobeCostumes.replaceChildren(
+    ...[{ id: null, name: 'None', desc: 'Just as it is' }, ...COSTUMES].map((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `pet-btn${c.id === worn ? ' active' : ''}`;
+      b.dataset.wardrobe = `costume-${c.id}`;
+      b.title = c.desc;
+      b.setAttribute('aria-pressed', String(c.id === worn));
+      const icon = document.createElement('canvas');
+      icon.setAttribute('aria-hidden', 'true');
+      drawPetIcon(icon, dressing, c.id);
+      const name = document.createElement('span');
+      name.textContent = c.name;
+      b.append(icon, name);
+      b.addEventListener('click', () => {
+        const next = { ...(currentSettings.petOutfits || {}) };
+        if (c.id) next[dressing] = c.id;
+        else delete next[dressing];
+        savePets({ petOutfits: next });
+      });
+      return b;
+    })
+  );
+  if (focus) document.querySelector(`[data-wardrobe="${focus}"]`)?.focus();
+  btnDressAll.textContent = list.every((p) => outfits[p.id]) ? 'Undress everybody' : 'Surprise me: dress everybody';
+}
+
+btnDressAll.addEventListener('click', () => {
+  const list = currentSettings.petList || [];
+  const next = { ...(currentSettings.petOutfits || {}) };
+  if (list.every((id) => next[id])) list.forEach((id) => delete next[id]);
+  else {
+    // Everybody something different, as far as there are costumes
+    const bag = [];
+    list.forEach((id) => {
+      if (!bag.length) bag.push(...COSTUMES.map((c) => c.id).sort(() => Math.random() - 0.5));
+      next[id] = bag.pop();
+    });
+  }
+  savePets({ petOutfits: next });
+});
+
 // The closest pairs among the pets that are out
 function renderPetFriends() {
   const list = (currentSettings && currentSettings.petList) || [];
@@ -544,7 +711,8 @@ async function savePets(partial) {
 
 function applyPetSettings(s) {
   const list = s.petList || [];
-  petLayer.configure({ on: s.pets, list, size: s.petSize });
+  petLayer.configure({ on: s.pets, list, size: s.petSize, outfits: s.petOutfits });
+  renderWardrobe();
   renderPetFriends();
   petGrid.classList.toggle('off', !s.pets);
   petGrid.querySelectorAll('button').forEach((b) => {
@@ -1527,6 +1695,7 @@ document.addEventListener('keydown', (e) => {
   const typing = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
   // Ctrl / Alt / Cmd combinations belong to the browser (Ctrl+L = address bar)
   const plain = !typing && !e.ctrlKey && !e.altKey && !e.metaKey;
+  if (albumDialog.open) return; // it closes itself on Escape, and no other keys work through it
   if (e.key === 'Escape') {
     if (document.body.classList.contains('sidebar-open')) setSidebarOpen(false);
     if (document.body.classList.contains('left-sidebar-open')) setLeftSidebarOpen(false);

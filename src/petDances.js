@@ -106,6 +106,18 @@ const SIGNATURE = {
   // A new colour on every beat
   chameleon: (b, a) => ({ act: 'idle', color: DISCO[floor(b) % DISCO.length], lean: swing(b) * 0.09 * a, rise: bounce(b) * 5 * a, nod: bounce(b) * 2 * a }),
 
+  // Sidesteps, wings out on the last beat
+  crow: (b, a) => ({ act: b % 4 < 3 ? 'walk' : 'flap', gait: b * PI, go: -cos((PI * b) / 2) * 16 * a, nod: bounce(b) * 2.4 * a, mouth: b % 8 >= 7 ? 1 : 0 }),
+
+  // Headbanging comes naturally
+  woodpecker: (b, a) => ({ act: 'idle', knock: bounce(b * 2) * a, nod: bounce(b * 2) * 3 * a, lean: swing(b) * 0.06 * a }),
+
+  // Struts there and back, neck first
+  pigeon: (b, a) => ({ act: 'walk', gait: b * PI, go: sin((PI * b) / 4) * 26 * a, face: b % 8 < 2 || b % 8 >= 6 ? 1 : -1, nod: bounce(b) * a }),
+
+  // Wide, slow circles
+  eagle: (b, a) => ({ act: 'run', low: false, go: sin((PI * b) / 4) * 30 * a, rise: (1 - cos((PI * b) / 2)) * 10 * a, lean: -sin((PI * b) / 4) * 0.22 * a, face: b % 8 < 2 || b % 8 >= 6 ? 1 : -1 }),
+
   // Squash and stretch
   slime: (b, a) => ({ act: 'idle', squash: cos(2 * PI * b) * 0.26 * a, rise: bounce(b) * 13 * a })
 };

@@ -8,6 +8,7 @@ import { Friendships } from './petFriends.js';
 import { Playground } from './petPlayground.js';
 import { GAMES } from './petGames.js';
 import { Secrets, AWAY_AFTER } from './petSecrets.js';
+import { costume } from './petCostumes.js';
 import { STYLES, danceMove } from './petDances.js';
 
 export const PETS = [
@@ -30,7 +31,11 @@ export const PETS = [
   { id: 'mole', name: 'Mole', desc: 'Digs down here and comes up over there' },
   { id: 'robot', name: 'Robot', desc: 'Runs on a battery and copies how the others walk' },
   { id: 'chameleon', name: 'Chameleon', desc: 'Changes colour, not always the right one; tastes your cursor' },
-  { id: 'slime', name: 'Slime', desc: 'Splits in two when you click it, copies the others, is a trampoline' }
+  { id: 'slime', name: 'Slime', desc: 'Splits in two when you click it, copies the others, is a trampoline' },
+  { id: 'crow', name: 'Crow', desc: 'Brings you little gifts; loves everything that shines' },
+  { id: 'woodpecker', name: 'Woodpecker', desc: 'Knocks on the edge of the screen, the clock and the player, in time with the song' },
+  { id: 'pigeon', name: 'Pigeon', desc: 'Struts about, begs for crumbs and tells its friends' },
+  { id: 'eagle', name: 'Eagle', desc: 'Glides high up, swoops down and gives the others a lift' }
 ];
 
 const PET_IDS = new Set(PETS.map((p) => p.id));
@@ -42,10 +47,14 @@ const SWING_TIME = 1.5;
 const CROWD = 12; // more pets than this take turns redrawing
 const FRAME_MS = 30; // ~30 fps is plenty for pixel art and easy on the battery
 const DANCE_ON = 10; // seconds to keep dancing when we lose track of what Spotify is doing
-const FLYERS = new Set(['dragon', 'ghost']);
-const MOUTH_OPEN = new Set(['bark', 'quack', 'meow', 'fire', 'roar', 'boo', 'wave', 'hug']);
-// Underground, on a thread, in two pieces: not the moment to notice anything else
-const BUSY = new Set(['digdown', 'tunnel', 'digup', 'thread', 'split', 'reboot', 'charge']);
+const FLYERS = new Set(['dragon', 'ghost', 'eagle']);
+const BIRDS = new Set(['crow', 'woodpecker', 'pigeon', 'eagle']);
+const MOUTH_OPEN = new Set(['bark', 'quack', 'meow', 'fire', 'roar', 'boo', 'wave', 'hug', 'caw']);
+const GIFTS = ['coin', 'button', 'shell', 'key']; // from the crow
+// Ground pets that are off the ground on purpose
+const ALOFT = new Set(['thread', 'wing', 'float', 'perch']);
+// Up there, underground, in two pieces: not the moment to notice anything else
+const BUSY = new Set([...ALOFT, 'vanish', 'digdown', 'tunnel', 'digup', 'split', 'reboot', 'charge']);
 const FROM_START = new Set(['tongue', 'hide', 'split', 'reboot']); // drawings that need the time since they began
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -88,6 +97,8 @@ class Pet {
     this.carry = null; // thing in its mouth
     this.cord = null; // where a robot is plugged in, in screen px
     this.squash = 0;
+    this.outfit = null; // id of its costume
+    this.trickIn = rand(6, 18); // seconds until it shows off what the costume can do
     this.lastMet = null;
     this.off = { dx: 0, rise: 0, lean: 0 }; // where dancing puts it, relative to x and z
     this.start('idle', { dur: rand(0.4, 2) });
@@ -101,8 +112,17 @@ class Pet {
     return this.act === 'sleep';
   }
 
+  get aloft() {
+    return ALOFT.has(this.act);
+  }
+
   get busy() {
     return BUSY.has(this.act);
+  }
+
+  // How fast it climbs and dives
+  get lift() {
+    return this.kind === 'eagle' ? 230 : 90;
   }
 
   // How deep in the ground: 0 = standing on it, 1 = gone
@@ -128,7 +148,20 @@ class Pet {
     if (then) then();
     else if (this.meeting) this.start(this.flies ? 'hover' : 'idle', this.flies ? { tx: this.x, tz: this.z } : {}); // wait for the next cue
     else if (!this.flies && (this.x < w.minX - 10 || this.x > w.maxX + 10)) this.walkTo(w, this.x < w.minX ? w.minX + 40 : w.maxX - 40, 80); // out from behind the player first
+    else if (this.outfit && this.trickIn <= 0) this.trick(w);
     else BRAINS[this.kind].next(this, w);
+  }
+
+  trick(w) {
+    this.trickIn = rand(28, 55);
+    costume(this.outfit).trick(this, w);
+  }
+
+  // Through the air in a straight line, for pets with and without wings of their own
+  soar(w, { x, z, speed, act = 'wing', then = null }) {
+    const tx = act === 'float' || act === 'wing' ? clamp(x, 10, w.W - 10) : x;
+    if (this.flies) this.start('fly', { tx, tz: Math.max(8, z), speed, dur: 7, then });
+    else this.start(act, { tx, tz: z, speed, then });
   }
 
   walkTo(w, x, speed, act = 'walk', then = null) {
@@ -228,6 +261,7 @@ class Pet {
     this.t += dt;
     this.clock += dt;
     this.cooldown -= dt;
+    this.trickIn -= dt;
     this.blinkAt -= dt;
     if (this.blinkAt < -0.12) this.blinkAt = rand(2, 5);
 
@@ -236,7 +270,7 @@ class Pet {
     if (brain.color) this.color = blend(this.color || brain.color, this.wear || (this.act === 'camo' ? w.tint : brain.color), dt);
     if (this.squash) this.squash = Math.abs(this.squash) < 0.01 ? 0 : this.squash * Math.exp(-7 * dt);
     // Let go of its thread, for whatever reason
-    if (!this.flies && !this.air && !this.meeting && this.z > 0 && this.act !== 'thread') {
+    if (!this.flies && !this.air && !this.meeting && this.z > 0 && !this.aloft) {
       this.air = true;
       this.vx = 0;
       this.vz = 0;
@@ -300,6 +334,25 @@ class Pet {
       }
       return;
     }
+    if (this.aloft) {
+      if (this.tx === null) return; // staying up there for a while
+      const dx = this.tx - this.x;
+      const dz = this.tz - this.z;
+      const far = Math.hypot(dx, dz);
+      const move = Math.min(far, this.speed * dt);
+      if (Math.abs(dx) > 2) this.face = dx > 0 ? 1 : -1;
+      if (far > 0) {
+        this.x += (dx / far) * move;
+        this.z += (dz / far) * move;
+      }
+      this.gait += move / 11 / w.size;
+      if (far - move < 0.5) {
+        this.x = this.tx;
+        this.z = this.tz;
+        this.finish(w);
+      }
+      return;
+    }
     if (this.act === 'slide') {
       this.x += this.vx * dt;
       this.vx *= Math.exp(-1.1 * dt);
@@ -336,7 +389,7 @@ class Pet {
     this.vx += (want - this.vx) * ease;
     this.x = this.within(this.x + this.vx * dt, w);
     if (Math.abs(this.vx) > 6) this.face = this.vx > 0 ? 1 : -1;
-    if (this.tz !== null) this.z += clamp((this.tz - this.z) * 1.3, -90, 90) * dt;
+    if (this.tz !== null) this.z += clamp((this.tz - this.z) * 1.3, -this.lift, this.lift) * dt;
     const there = Math.abs(dx) < 8 && (this.tz === null || Math.abs(this.tz - this.z) < 5);
     if (there && (this.act === 'fly' || this.act === 'land')) this.finish(w);
   }
@@ -351,6 +404,9 @@ class Pet {
       const s = STYLES[w.style];
       if (this.t > 0.3) this.note(w);
       this.emitAt = this.t + ((s.notes * 60) / s.bpm) * rand(0.8, 1.2);
+    } else if (this.act === 'perch' && !w.music && !this.meeting) {
+      this.emitAt = this.t + 1.5;
+      this.say(w, 'tok tok');
     } else if (this.act === 'charge') {
       this.emitAt = this.t + 0.5;
       w.sparks(this, 1);
@@ -376,6 +432,10 @@ class Pet {
     }
     this.cooldown = Math.max(this.cooldown, 4);
     if (this.air) return;
+    if (this.outfit && (this.flies || this.z < 1)) {
+      this.trick(w);
+      return;
+    }
     const { hello: line, petted } = BRAINS[this.kind];
     if (line) this.say(w, line);
     if (petted && this.z < 1) {
@@ -388,7 +448,7 @@ class Pet {
 
   pose() {
     const { lean } = this.off;
-    const looks = { color: this.color, as: this.as, battery: this.battery, squash: this.squash, sink: this.sink };
+    const looks = { color: this.color, as: this.as, battery: this.battery, squash: this.squash, sink: this.sink, outfit: this.outfit, knock: this.knock, low: this.flies && this.z < 5 };
     if (this.act === 'dance' && this.move) {
       const m = this.move;
       return { ...looks, ...m, t: this.clock, eye: this.blinkAt < 0 ? 'closed' : m.eye, tilt: 0, lean };
@@ -399,6 +459,8 @@ class Pet {
     let act = this.act;
     if (act === 'follow') act = this.moving ? 'walk' : 'idle';
     else if (act === 'jump') act = 'run';
+    else if (act === 'wing' && !BIRDS.has(this.kind)) act = 'run';
+    else if (act === 'float' || act === 'vanish') act = 'idle';
     else if (act === 'fly' && Math.abs(this.vx) > 60) act = 'run';
     return {
       ...looks,
@@ -408,7 +470,7 @@ class Pet {
       gait: this.gait,
       eye,
       mouth: MOUTH_OPEN.has(act) || (this.kind === 'dog' && act === 'run' && !this.air) ? 1 : 0,
-      air: this.air,
+      air: this.air || this.act === 'wing' || this.act === 'float',
       tilt: this.air ? clamp(-this.vz / 620, -0.7, 0.7) : 0,
       lean
     };
@@ -436,6 +498,19 @@ function fleeFrom(p, w, x, speed, distance) {
   let dir = p.x >= x ? 1 : -1;
   if (p.x + dir * 60 > w.maxX || p.x + dir * 60 < w.minX) dir = -dir; // cornered: dash past instead
   p.walkTo(w, p.x + dir * distance, speed, 'run');
+}
+
+// Flies up and comes down again at x
+function flit(p, w, x, then = null) {
+  const to = clamp(x, w.minX, w.maxX);
+  const top = clamp(Math.abs(to - p.x) * 0.4, 50, 170);
+  p.soar(w, { x: (p.x + to) / 2, z: Math.max(p.z, top), speed: 210, then: () => p.soar(w, { x: to, z: 0, speed: 200, then }) });
+}
+
+function flitAway(p, w, x) {
+  let dir = p.x >= x ? 1 : -1;
+  if (p.x + dir * 150 > w.maxX || p.x + dir * 150 < w.minX) dir = -dir;
+  flit(p, w, p.x + dir * rand(240, 420));
 }
 
 // ---------- One brain per kind ----------
@@ -789,10 +864,10 @@ export const BRAINS = {
     hello: 'tik tik',
     next(p, w) {
       choose([
-        [3, () => p.wander(w, 50, 260, 80)],
+        [7, () => p.wander(w, 120, 480, 62)], // mostly on foot: the web stays something special
         [2, () => rest(p, 'idle', 1.5, 3.5)],
-        [2, () => BRAINS.spider.swing(p, w)],
-        [2.4, () => BRAINS.spider.climb(p, w, rand(110, Math.max(140, Math.min(420, w.H * 0.4))), rand(3, 7))],
+        [0.45, () => BRAINS.spider.swing(p, w)],
+        [0.55, () => BRAINS.spider.climb(p, w, rand(110, Math.max(140, Math.min(420, w.H * 0.4))), rand(3, 7))],
         [sleepy(w, 0.9), () => nap(p, w)],
         danceOption(p, w)
       ]);
@@ -828,7 +903,8 @@ export const BRAINS = {
     react(p, w) {
       if (!cursorNear(p, w, 75, 90)) return;
       p.cooldown = rand(8, 14);
-      BRAINS.spider.swing(p, w, p.x >= w.cursor.x ? 1 : -1);
+      if (Math.random() < 0.3) BRAINS.spider.swing(p, w, p.x >= w.cursor.x ? 1 : -1);
+      else fleeFrom(p, w, w.cursor.x, 180, 200);
     },
     scare(p, w) {
       p.say(w, 'eep!');
@@ -1007,6 +1083,145 @@ export const BRAINS = {
       p.squash = 0.5;
       p.start('flat', { dur: 1.8 });
     }
+  },
+
+  crow: {
+    hello: 'caw!',
+    next(p, w) {
+      choose([
+        [6, () => p.wander(w, 80, 340, 48)],
+        [1.4, () => p.hop(w, 2, Math.random() < 0.5 ? -1 : 1, 44, 14, 0.2)],
+        [2, () => rest(p, 'idle', 1.5, 3.5)],
+        [1.2, () => rest(p, 'peck', 1.2, 2.4)],
+        [1, () => {
+          p.say(w, 'caw!');
+          p.start('caw', { dur: 0.9 });
+        }],
+        [0.6, () => flit(p, w, rand(w.minX, w.maxX))],
+        [1.2, () => BRAINS.crow.gift(p, w)],
+        [sleepy(w, 1), () => nap(p, w)],
+        danceOption(p, w)
+      ]);
+    },
+    // Fetches something from outside and leaves it where you are
+    gift(p, w) {
+      const you = w.cursor.active ? w.cursor.x : rand(w.minX, w.maxX);
+      const to = clamp(you, w.minX + 40, w.maxX - 40);
+      const away = p.x > (w.minX + w.maxX) / 2 ? w.maxX - 10 : w.minX + 10;
+      p.soar(w, { x: away, z: rand(150, 220), speed: 230, then: () => {
+        p.carry = GIFTS[Math.floor(Math.random() * GIFTS.length)];
+        flit(p, w, to, () => {
+          const item = p.carry;
+          p.carry = null;
+          if (item) w.emit({ type: 'item', item, x: p.x + p.face * 26 * w.size, z: 2, lane: p.lane, max: 25 });
+          p.say(w, 'for you!', '#ffd166');
+          rest(p, 'happy', 1.2, 1.8);
+        });
+      } });
+    },
+    react(p, w) {
+      if (!cursorNear(p, w, 70, 90)) return;
+      p.cooldown = rand(9, 15);
+      BRAINS.crow.scare(p, w, w.cursor.x);
+    },
+    scare(p, w, x) {
+      p.say(w, 'caw!');
+      flitAway(p, w, x);
+    }
+  },
+
+  woodpecker: {
+    hello: 'tik!',
+    // Knocks in bursts, or along with the song
+    tick(p, dt, w) {
+      if (p.act !== 'perch') {
+        p.knock = 0;
+        return;
+      }
+      p.knock = w.music ? Math.max(0, Math.sin(w.beat * Math.PI * 4)) : p.t % 1.5 < 0.8 ? Math.max(0, Math.sin(p.t * 40)) : 0;
+    },
+    next(p, w) {
+      choose([
+        [6, () => p.wander(w, 80, 320, 44)],
+        [2, () => rest(p, 'idle', 1.2, 3)],
+        [1.4, () => rest(p, 'peck', 1.2, 2.6)],
+        [1.3, () => BRAINS.woodpecker.drum(p, w)],
+        [0.5, () => flit(p, w, rand(w.minX, w.maxX))],
+        [sleepy(w, 0.9), () => nap(p, w)],
+        danceOption(p, w)
+      ]);
+    },
+    // The edge of the screen sounds best
+    drum(p, w) {
+      p.soar(w, { x: w.W - 24 * w.size, z: rand(110, Math.max(130, w.H * 0.4)), speed: 210, then: () => {
+        p.face = 1;
+        p.start('perch', { dur: rand(4, 8), then: () => flit(p, w, w.maxX - rand(40, 400)) });
+      } });
+    },
+    react(p, w) {
+      if (!cursorNear(p, w, 70, 90)) return;
+      p.cooldown = rand(8, 14);
+      flitAway(p, w, w.cursor.x);
+    },
+    scare: (p, w, x) => flitAway(p, w, x)
+  },
+
+  pigeon: {
+    hello: 'coo!',
+    next(p, w) {
+      choose([
+        [5, () => p.wander(w, 60, 300, 40)], // strutting, head first
+        [2.2, () => rest(p, 'peck', 1.5, 3.2)],
+        [1.6, () => rest(p, 'idle', 1, 2.6)],
+        [1, () => {
+          p.say(w, 'coo coo');
+          p.start('caw', { dur: 1 });
+        }],
+        [0.5, () => flit(p, w, rand(w.minX, w.maxX))],
+        [sleepy(w, 1), () => nap(p, w)],
+        danceOption(p, w)
+      ]);
+    },
+    // Somebody! Perhaps with bread
+    react(p, w) {
+      if (!cursorNear(p, w, 340, 170) || !w.cursor.moved) return;
+      p.cooldown = rand(12, 20);
+      const side = p.x >= w.cursor.x ? 1 : -1;
+      p.walkTo(w, w.cursor.x + side * 34, 74, 'walk', () => {
+        p.face = -side;
+        p.say(w, 'crumbs?');
+        rest(p, 'idle', 1.6, 2.4);
+      });
+    },
+    // Clicking it drops some crumbs
+    petted(p, w) {
+      p.say(w, 'crumbs!', '#ffd166');
+      w.emit({ type: 'item', item: 'crumbs', x: p.x + p.face * 26 * w.size, z: 0, lane: p.lane, max: 4 });
+      p.start('peck', { dur: 3, then: () => p.start('happy', { dur: 0.8 }) });
+    },
+    scare: (p, w, x) => flitAway(p, w, x)
+  },
+
+  eagle: {
+    hello: 'screee',
+    next(p, w) {
+      const high = () => rand(Math.min(160, w.H * 0.3), Math.max(170, w.H * 0.52));
+      choose([
+        [5, () => p.start('fly', { tx: rand(w.minX, w.maxX), tz: high(), speed: rand(130, 230), dur: 11 })],
+        // Down like a stone, along the ground and up again
+        [1.5, () => {
+          const dir = p.x > (w.minX + w.maxX) / 2 ? -1 : 1;
+          p.say(w, 'screee!');
+          p.start('fly', { tx: clamp(p.x + dir * 320, w.minX, w.maxX), tz: 26, speed: 300, dur: 7, then: () => {
+            w.dust(p, 6);
+            p.start('fly', { tx: clamp(p.x + dir * 380, w.minX, w.maxX), tz: high(), speed: 260, dur: 9 });
+          } });
+        }],
+        [1.6, () => p.start('land', { tx: p.x, tz: 0, speed: 0, dur: 8, then: () => p.start('idle', { dur: rand(3, 6), tx: p.x, tz: 0 }) })],
+        [sleepy(w, 0.8), () => p.start('land', { tx: p.x, tz: 0, speed: 0, dur: 8, then: () => nap(p, w) })],
+        danceOption(p, w)
+      ]);
+    }
   }
 };
 
@@ -1015,8 +1230,15 @@ const HEART = ['.x.x.', 'xxxxx', 'xxxxx', '.xxx.', '..x..'];
 const ITEMS = {
   bamboo: { rows: ['.....ll', '...gll.', '..gg...', '.gg....', 'gg.....'], colors: { g: '#7cc24a', l: '#4f9a34' } },
   bone: { rows: ['w.....w', 'wwwwwww', 'wwwwwww', 'w.....w'], colors: { w: '#fff6e0' } },
-  coin: { rows: ['.yy.', 'yoyy', 'yoyy', '.yy.'], colors: { y: '#ffd166', o: '#fff3b0' } }
+  coin: { rows: ['.yy.', 'yoyy', 'yoyy', '.yy.'], colors: { y: '#ffd166', o: '#fff3b0' } },
+  button: { rows: ['.rrr.', 'rwrwr', 'rrrrr', 'rwrwr', '.rrr.'], colors: { r: '#e8606e', w: '#7a2836' } },
+  shell: { rows: ['..p..', '.pwp.', 'pwpwp', 'pwpwp', '.ppp.'], colors: { p: '#ffb3c1', w: '#fff0ea' } },
+  key: { rows: ['.yy....', 'y..yyyy', 'y..y.y.', '.yy....'], colors: { y: '#ffd166' } },
+  crumbs: { rows: ['..c...c..', 'c..cc..c.', '.cc..cc.c'], colors: { c: '#e9c98f' } },
+  chest: { rows: ['.bbbbbbbbb.', 'bbbbbbbbbbb', 'gggggyggggg', 'bbbbbybbbbb', 'bbbbbbbbbbb', 'bbbbbbbbbbb'], colors: { b: '#8a5a35', g: '#ffd166', y: '#fff3b0' } },
+  cake: { rows: ['.....y.....', '.....r.....', '..wwwwwww..', '..wpwwpww..', '..ccccccc..', '.wwwwwwwww.', '.pwwpwwpww.', '.ccccccccc.', 'sssssssssss'], colors: { y: '#ffe066', r: '#e23b4e', w: '#fff6f0', p: '#ff9ecb', c: '#d99a5b', s: '#cfd6e4' } }
 };
+const BITS = ['#ff5fa2', '#ffe066', '#5cf2e3', '#7be36b', '#b07cf2'];
 const NOTE = ['..xx', '..x.', '..x.', 'xxx.', 'xxx.'];
 
 export class PetLayer {
@@ -1040,6 +1262,8 @@ export class PetLayer {
     this.sampleAt = 0;
     this.lift = 0;
     this.lastMove = -1e9;
+    this.onMoment = null; // called with { label, kinds, box } right after a moment worth a photo was drawn
+    this.shot = null;
     this.player = 'unknown';
     this.song = null; // last song we know of
     this.danceLeft = 0;
@@ -1075,6 +1299,15 @@ export class PetLayer {
       },
       ink: (p, n) => {
         for (let i = 0; i < n; i++) self.world.emit({ type: 'ink', x: p.x + rand(-14, 14), z: rand(4, 34), lane: p.lane, vx: rand(-34, 34), vz: rand(-6, 22), max: rand(0.8, 1.9) });
+      },
+      smoke: (p, n) => {
+        for (let i = 0; i < n; i++) self.world.emit({ type: 'ink', color: i % 2 ? '#e8ecf4' : '#b9c0d0', x: p.x + rand(-16, 16), z: p.z + rand(2, 44) * self.world.size, lane: p.lane, vx: rand(-26, 26), vz: rand(2, 24), max: rand(0.5, 1.1) });
+      },
+      confetti: (p, n) => {
+        for (let i = 0; i < n; i++) self.world.emit({ type: 'bit', color: BITS[i % BITS.length], x: p.x + rand(-90, 90), z: p.z + rand(70, 170), lane: p.lane, vx: rand(-14, 14), vz: rand(-70, -38), max: rand(1.4, 2.4) });
+      },
+      snap: (label, pets) => {
+        if (self.onMoment && !self.shot) self.shot = { label, pets: [...pets] };
       },
       sparks: (p, n) => {
         for (let i = 0; i < n; i++) self.world.emit({ type: 'spark', color: Math.random() < 0.5 ? '#ffe97a' : '#ffffff', x: p.x + rand(-14, 14), z: p.z + rand(24, 60) * self.world.size, lane: p.lane, vx: rand(-40, 40), vz: rand(-10, 40), max: rand(0.25, 0.5) });
@@ -1113,7 +1346,7 @@ export class PetLayer {
     });
   }
 
-  configure({ on, list, size }) {
+  configure({ on, list, size, outfits = {} }) {
     const zoom = SIZES[size] || SIZES.s;
     if (zoom !== this.world.size) {
       this.world.size = zoom;
@@ -1127,6 +1360,11 @@ export class PetLayer {
       p.x = rand(this.world.minX, this.world.maxX);
       if (p.flies) p.z = rand(40, 120);
       this.pets.push(p);
+    });
+    this.pets.forEach((p) => {
+      const id = costume(outfits?.[p.kind]) ? outfits[p.kind] : null;
+      if (id && id !== p.outfit) p.trickIn = rand(4, 12); // can't wait to show it
+      p.outfit = id;
     });
     // Each pet walks on its own line, so they pass in front of and behind each other
     this.pets.forEach((p, i) => {
@@ -1303,6 +1541,30 @@ export class PetLayer {
     this.lift += (this.liftTo - this.lift) * Math.min(1, dt * 4);
     if (!this.paused) this.update(dt);
     this.draw();
+    if (this.shot) this.develop();
+  }
+
+  // Hands over the moment that was just drawn, with the part of the screen it happened in
+  develop() {
+    const { label, pets } = this.shot;
+    this.shot = null;
+    const { W, H, size } = this.world;
+    // Up close: whoever is far away from the star stays out of the picture
+    const there = pets.filter((p) => this.pets.includes(p) && Math.abs(p.x - pets[0].x) < 420 * size);
+    if (!there.length || !this.onMoment) return;
+    const xs = there.map((p) => this.screenX(p));
+    const ys = there.map((p) => this.feetY(p));
+    const left = Math.min(...xs) - 70 * size;
+    const right = Math.max(...xs) + 70 * size;
+    const top = Math.min(...ys) - 110 * size;
+    const bottom = Math.max(...ys) + 24;
+    const w = Math.min(W, Math.max(440, right - left, (bottom - top) * 1.6));
+    const h = Math.min(H, w / 1.6);
+    this.onMoment({
+      label,
+      kinds: there.map((p) => p.kind),
+      box: { x: clamp((left + right - w) / 2, 0, W - w), y: clamp(bottom - h, 0, H - h), w, h }
+    });
   }
 
   update(dt) {
@@ -1323,8 +1585,8 @@ export class PetLayer {
       p.lane += (p.laneTo - p.lane) * Math.min(1, dt * 3);
       // The music widget opened on top of it, or the window shrank: stroll back into view
       if (!p.meeting && !p.air && !p.asleep && p.act === 'idle' && (p.x < w.minX - 10 || p.x > w.maxX + 10)) p.walkTo(w, p.x < w.minX ? w.minX + 40 : w.maxX - 40, 80);
-      const faded = p.act === 'fade' ? Math.max(0, 1 - p.t / 1.2) : p.act === 'camo' ? 0.4 : p.act === 'dance' && p.move?.alpha ? p.move.alpha : p.kind === 'ghost' ? 0.88 : 1;
-      p.alpha += (faded - p.alpha) * Math.min(1, dt * 6);
+      const faded = p.act === 'fade' ? Math.max(0, 1 - p.t / 1.2) : p.act === 'vanish' ? 0 : p.act === 'camo' ? 0.4 : p.act === 'dance' && p.move?.alpha ? p.move.alpha : p.kind === 'ghost' ? 0.88 : 1;
+      p.alpha += (faded - p.alpha) * Math.min(1, dt * (p.act === 'vanish' ? 14 : 6));
     });
     this.particles = this.particles.filter((o) => {
       o.life += dt;
@@ -1372,10 +1634,11 @@ export class PetLayer {
     if (p.act === 'thread' || p.cord) this.drawLine(p);
     if (sink > 0.02) this.drawHole(p);
     if (sink >= 1) return;
-    // In a crowd the pets take turns: each picture is redrawn every other frame, though everybody still moves in every frame
-    const look = `${p.act}|${p.as}|${p.sprite.zoom}`;
-    const mine = (this.frame + this.pets.indexOf(p)) % 2 === 0;
-    if (mine || this.pets.length <= CROWD || p.look !== look || p.alpha < 0.8) p.sprite.render(p.kind, pose);
+    // In a crowd the pets take turns: each picture is redrawn every second or third frame, though everybody still moves in every frame
+    const look = `${p.act}|${p.as}|${p.outfit}|${p.sprite.zoom}`;
+    const turns = this.pets.length > CROWD ? Math.ceil(this.pets.length / 10) : 1;
+    const mine = (this.frame + this.pets.indexOf(p)) % turns === 0;
+    if (mine || p.look !== look || p.alpha < 0.8) p.sprite.render(p.kind, pose);
     p.look = p.alpha < 0.8 ? null : look; // see-through ones are drawn in two layers: start afresh afterwards
     const img = p.sprite.canvas;
     let feet = this.feetY(p);
@@ -1517,11 +1780,22 @@ export class PetLayer {
     } else if (o.type === 'web') this.drawWeb(o, x);
     else if (o.type === 'item') this.drawItem(o.item, x, y);
     else if (o.type === 'mound') this.drawDirt(x, y + unit, 0.8);
-    else if (o.type === 'ink') {
+    else if (o.type === 'bit') this.block(x + Math.sin(o.life * 7 + o.vx) * 5 * dpr, y, Math.floor(o.life * 8 + o.vx) % 2 ? 2 : 1, 2, o.color);
+    else if (o.type === 'bird') {
+      // A pigeon that is only visiting
+      const s = (this.visitor ??= new PetSprite(this.world.size));
+      if (s.zoom !== this.world.size) s.setZoom(this.world.size);
+      const img = s.render('pigeon', { act: o.act, t: o.life + o.t, gait: 0, eye: 'open', mouth: 0, air: o.act === 'wing' });
+      ctx.save();
+      ctx.translate(Math.round(x), Math.round(y) + unit);
+      ctx.scale(o.face, 1);
+      ctx.drawImage(img, -s.ox * unit, -s.oy * unit, img.width * unit, img.height * unit);
+      ctx.restore();
+    } else if (o.type === 'ink') {
       const r = Math.round((3 + k * 5) * this.world.size);
       ctx.globalAlpha *= 0.75;
-      this.block(x - (r / 2) * unit, y - (r / 2 - 1) * unit, r, Math.max(1, r - 2), '#2a1b3d');
-      this.block(x - (r / 2 - 1) * unit, y - (r / 2) * unit, Math.max(1, r - 2), r, '#2a1b3d');
+      this.block(x - (r / 2) * unit, y - (r / 2 - 1) * unit, r, Math.max(1, r - 2), o.color || '#2a1b3d');
+      this.block(x - (r / 2 - 1) * unit, y - (r / 2) * unit, Math.max(1, r - 2), r, o.color || '#2a1b3d');
     } else if (o.type === 'spark') {
       this.block(x - unit, y, 3, 1, o.color);
       this.block(x, y - unit, 1, 3, o.color);
@@ -1550,9 +1824,9 @@ export class PetLayer {
 }
 
 // Small portrait for the picker in Settings
-export function drawPetIcon(canvas, kind) {
+export function drawPetIcon(canvas, kind, outfit = null) {
   const sprite = new PetSprite(1);
-  const img = sprite.render(kind, { act: 'idle', t: 0.35, gait: 0, eye: 'open', mouth: 0, air: false });
+  const img = sprite.render(kind, { act: 'idle', t: 0.35, gait: 0, eye: 'open', mouth: 0, air: false, outfit, low: true });
   const size = 46;
   canvas.width = size;
   canvas.height = size;
