@@ -26,7 +26,7 @@ export const PETS = [
   { id: 'octopus', name: 'Octopus', desc: 'Blends in until only its eyes show, squirts ink, loves group hugs' },
   { id: 'raccoon', name: 'Raccoon', desc: 'Steals shiny things, bamboo, bones and the clock' },
   { id: 'sloth', name: 'Sloth', desc: 'Hangs upside down from the page; answers a little later' },
-  { id: 'spider', name: 'Spider', desc: 'Dangles on a thread and spins a web in the corner' },
+  { id: 'spider', name: 'Spider', desc: 'A little superhero: swings on its web, hangs upside down' },
   { id: 'mole', name: 'Mole', desc: 'Digs down here and comes up over there' },
   { id: 'robot', name: 'Robot', desc: 'Runs on a battery and copies how the others walk' },
   { id: 'chameleon', name: 'Chameleon', desc: 'Changes colour, not always the right one; tastes your cursor' },
@@ -37,6 +37,8 @@ const PET_IDS = new Set(PETS.map((p) => p.id));
 const SIZES = { s: 1, m: 1.3, l: 1.6 };
 const PIXEL = 2; // one pet pixel = 2 CSS pixels: much finer than the scene behind it
 const GRAVITY = 900;
+const SWING_AIM = 0.3; // seconds the web flies before the spider follows
+const SWING_TIME = 1.5;
 const CROWD = 12; // more pets than this take turns redrawing
 const FRAME_MS = 30; // ~30 fps is plenty for pixel art and easy on the battery
 const DANCE_ON = 10; // seconds to keep dancing when we lose track of what Spotify is doing
@@ -112,8 +114,8 @@ class Pet {
   }
 
   // Begin an action. It ends after `dur` seconds or on arrival at `tx`, then runs `then` (or the brain)
-  start(act, { dur = Infinity, tx = null, tz = null, speed = 0, chase = null, stopAt = 4, then = null, anchor = null, routine = 'signature' } = {}) {
-    Object.assign(this, { act, t: 0, dur, tx, tz, speed, chase, stopAt, then, routine });
+  start(act, { dur = Infinity, tx = null, tz = null, speed = 0, chase = null, stopAt = 4, then = null, anchor = null, routine = 'signature', flip = false, swing = null } = {}) {
+    Object.assign(this, { act, t: 0, dur, tx, tz, speed, chase, stopAt, then, routine, flip, swing });
     this.slope = 0; // tilt while climbing
     this.frozen = false;
     this.anchor = anchor ?? this.x; // dance steps go back and forth around this spot
@@ -170,7 +172,7 @@ class Pet {
   // after the dance, so nothing jumps when somebody interrupts it
   danceStep(dt, w) {
     const o = this.off;
-    let want = { dx: 0, rise: 0, lean: this.slope };
+    let want = { dx: 0, rise: 0, lean: this.flip ? Math.PI : this.slope };
     if (this.act === 'dance' && !this.air) {
       const m = danceMove(this.kind, w.beat, w, this.routine);
       const before = this.beat ?? w.beat;
@@ -270,8 +272,24 @@ class Pet {
     return clamp(x, Math.min(w.minX - 20, this.x), Math.max(w.maxX + 20, this.x));
   }
 
+  // On a web from the top of the screen, from one side of it to the other
+  swingStep(w) {
+    const { x, z, rope, angle, dir } = this.swing;
+    const k = clamp((this.t - SWING_AIM) / SWING_TIME, 0, 1);
+    const now = -angle * Math.cos(Math.PI * k);
+    this.x = this.within(x + dir * rope * Math.sin(now), w);
+    this.z = z - rope * Math.cos(now);
+    this.slope = -now;
+    this.face = dir;
+    if (k === 1) this.finish(w);
+  }
+
   groundStep(dt, w) {
     if (this.z < 0 && !this.meeting) this.z = Math.min(0, this.z + 150 * dt); // back up from under the player
+    if (this.swing) {
+      this.swingStep(w);
+      return;
+    }
     if (this.act === 'thread') {
       if (this.tz === null) return;
       const up = this.tz - this.z;
@@ -422,7 +440,7 @@ function fleeFrom(p, w, x, speed, distance) {
 
 // ---------- One brain per kind ----------
 // next: choose what to do now · react: notice the cursor · scare: something startled it · hello: when petted
-const BRAINS = {
+export const BRAINS = {
   cat: {
     hello: 'purr',
     next(p, w) {
@@ -773,20 +791,44 @@ const BRAINS = {
       choose([
         [3, () => p.wander(w, 50, 260, 80)],
         [2, () => rest(p, 'idle', 1.5, 3.5)],
+        [2, () => BRAINS.spider.swing(p, w)],
         [2.4, () => BRAINS.spider.climb(p, w, rand(110, Math.max(140, Math.min(420, w.H * 0.4))), rand(3, 7))],
         [sleepy(w, 0.9), () => nap(p, w)],
         danceOption(p, w)
       ]);
     },
-    // Up its thread, hang around, down again
+    // Up a little, then from web to web across the screen
+    swing(p, w, dir = p.x < (w.minX + w.maxX) / 2 ? 1 : -1) {
+      const low = 44 * w.size;
+      const top = w.heightOf(0, p.lane);
+      const rope = top - low;
+      const room = dir > 0 ? w.maxX - 40 - p.x : p.x - w.minX - 40;
+      const swings = clamp(Math.round(room / (rope * 0.75)), 1, 3);
+      const wide = Math.min(room / swings, rope * 0.85);
+      if (rope < 120 || wide < 90) {
+        BRAINS.spider.climb(p, w, Math.max(60, Math.min(200, top / 2)), 3);
+        return;
+      }
+      const angle = Math.asin(wide / 2 / rope);
+      const from = p.x;
+      const shoot = (n) => {
+        p.say(w, 'thwip!');
+        p.start('thread', { swing: { x: from + dir * wide * (n + 0.5), z: top, rope, angle, dir }, then: () => {
+          if (n + 1 < swings) shoot(n + 1);
+          else p.jump(clamp(p.x + dir * 40, w.minX, w.maxX) - p.x, 24, () => p.start('happy', { dur: 1 })); // and a landing
+        } });
+      };
+      p.start('thread', { tz: top - rope * Math.cos(angle), speed: 230, then: () => shoot(0) });
+    },
+    // Up its thread, hang around upside down, down again
     climb(p, w, height, time) {
       const down = () => p.start('thread', { tz: 0, speed: 70 });
-      p.start('thread', { tz: height, speed: 170, then: () => p.start('thread', { tz: height, dur: time, then: down }) });
+      p.start('thread', { tz: height, speed: 170, then: () => p.start('thread', { tz: height, dur: time, flip: true, then: down }) });
     },
     react(p, w) {
       if (!cursorNear(p, w, 75, 90)) return;
       p.cooldown = rand(8, 14);
-      BRAINS.spider.scare(p, w);
+      BRAINS.spider.swing(p, w, p.x >= w.cursor.x ? 1 : -1);
     },
     scare(p, w) {
       p.say(w, 'eep!');
@@ -1369,7 +1411,17 @@ export class PetLayer {
     const { unit, dpr } = this;
     const x = this.screenX(p) * dpr;
     const y = this.feetY(p) * dpr;
-    if (p.act === 'thread') this.block(x, 0, 1, Math.max(1, Math.round((y - 14 * this.world.size * unit) / unit)), 'rgba(255,255,255,0.6)');
+    if (p.swing) {
+      // The web shoots out from the spider and sticks to the top of the screen
+      const k = Math.min(1, p.t / SWING_AIM);
+      const from = y - 18 * this.world.size * unit;
+      this.ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      this.ctx.lineWidth = unit;
+      this.ctx.beginPath();
+      this.ctx.moveTo(x, from);
+      this.ctx.lineTo(x + (p.swing.x * dpr - x) * k, from * (1 - k));
+      this.ctx.stroke();
+    } else if (p.act === 'thread') this.block(x, 0, 1, Math.max(1, Math.round((y - 14 * this.world.size * unit) / unit)), 'rgba(255,255,255,0.6)');
     if (!p.cord) return;
     const from = { x: x + p.face * 8 * unit, y: y - 14 * this.world.size * unit };
     for (let i = 0; i <= 24; i++) {

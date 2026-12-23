@@ -52,6 +52,10 @@ const out={};const one=(kind,o)=>{const [L,st]=world([kind],o);const p=L.pets[0]
  p.lastMet='panda';p.battery=1;const seen=new Set();p.start('idle',{dur:.3});run(L,150,()=>{p.battery=1;seen.add(p.act)});out.rolls=seen.has('roll')}
 {const [L,p]=one('mole');let far=0,under=0;for(let i=0;i<4;i++){L.world.startle({x:p.x+40},200);run(L,6,()=>{if(p.sink===1){under++;if(L.petAt(p.x,L.feetY(p)-10))out.hitUnderground=1}});}out.under=under>20}
 {const [L,p]=one('spider');L.world.startle({x:p.x+40},200);run(L,2.5);out.high=p.z>150&&p.act==='thread';p.cuddle(L.world);run(L,1.4,()=>p.act!=='sit');out.down=p.z<60}
+for(const size of ['s','m','l'])for(const x of [60,500,960,1500,1860]){const [L,p]=one('spider',{size});p.x=x;p.start('idle');BRAINS.spider.swing(p,L.world);let far=0,words=0,low=1e9,lean=0;let px=p.x,jump=0;run(L,14,()=>{jump=Math.max(jump,Math.abs(p.x-px));px=p.x;far=Math.max(far,Math.abs(p.x-x));if(p.swing){low=Math.min(low,p.z);lean=Math.max(lean,Math.abs(p.off.lean))}if(L.particles.some(o=>o.text==='thwip!'))words=1;return p.act!=='happy'});
+ if(p.act!=='happy'||p.z||!words||far<700||low<20||lean<.15||jump>60||p.x<20||p.x>1900)(out.swing??=[]).push([size,x,p.act,p.x|0,p.z|0,far|0,low|0,+lean.toFixed(2),jump|0])}
+{const [L,p]=one('spider');BRAINS.spider.climb(p,L.world,200,4);run(L,2.5);out.flip=Math.abs(p.off.lean)>3;run(L,6,()=>p.z>0);out.upright=Math.abs(p.off.lean)<.1&&p.z===0;
+ BRAINS.spider.swing(p,L.world);run(L,2,()=>!(p.swing&&p.t>1));p.cuddle(L.world);run(L,2);out.dropped=p.z===0&&!p.swing}
 {const [L,p]=one('raccoon');let coin=0;run(L,400,()=>{if(p.carry==='coin')coin=1});out.coin=coin}
 return out`);
 check('clicking the slime splits it, then it is whole again', solo.split === 'split' && solo.whole);
@@ -60,6 +64,8 @@ check('the chameleon blushes, and turns the colour of the ground', solo.blush.st
 check('the robot recharges, reboots and copies a walk', solo.charge === 'charge' && solo.full && solo.reboot === 'reboot' && solo.rolls, solo);
 check('the mole tunnels out of reach', solo.under && !solo.hitUnderground);
 check('the spider goes up its thread and falls when petted', solo.high && solo.down);
+check('the spider swings across the screen on its web', !solo.swing, solo.swing);
+check('it hangs upside down, and lands on its feet when interrupted', solo.flip && solo.upright && solo.dropped, solo);
 check('the raccoon collects shiny things', solo.coin === 1);
 
 const real = await ev(`${FAKE}

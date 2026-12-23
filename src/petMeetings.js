@@ -141,7 +141,7 @@ export const SOCIAL = {
 // Everybody's main colour, for the chameleon
 const COATS = {
   cat: '#f4a24c', dog: '#e6d3b8', dino: '#5fbf63', bunny: '#f3e7dc', fox: '#ee6b2d', panda: '#f0ede6', penguin: '#4a5a8a', duck: '#ffd84a', frog: '#6cc04a', turtle: '#b98149',
-  dragon: '#9b6bdf', ghost: '#e4e0ff', octopus: '#f2748c', raccoon: '#8f96a6', sloth: '#a58362', spider: '#6b5bb8', mole: '#6f657c', robot: '#c9d3df', slime: '#6fdc8c'
+  dragon: '#9b6bdf', ghost: '#e4e0ff', octopus: '#f2748c', raccoon: '#8f96a6', sloth: '#a58362', spider: '#e0343c', mole: '#6f657c', robot: '#c9d3df', slime: '#6fdc8c'
 };
 
 const BUSY_OK = new Set(['idle', 'sit', 'walk', 'groom', 'eat', 'freeze', 'flap', 'peck', 'look', 'hover', 'fly', 'follow']);

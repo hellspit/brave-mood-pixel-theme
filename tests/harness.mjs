@@ -117,7 +117,7 @@ export async function start({ width = 1920, height = 1080 } = {}) {
 
 // Pasted into page code: small helpers for simulating pets without drawing them
 export const SIM = `
-const {PetLayer,PETS}=await import('/src/pets.js');
+const {PetLayer,PETS,BRAINS}=await import('/src/pets.js');
 const IDS=PETS.map(p=>p.id);
 const mk=(list,{size='s',scene={},night=false}={})=>{
   const L=new PetLayer(document.createElement('canvas'),()=>scene);
